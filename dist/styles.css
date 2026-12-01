@@ -27,3 +27,35 @@
 
 /* Signature logo: original H/pole monogram plus outlined Hairflix wordmark. */
 .brand .brand-lockup{display:block;width:176px;height:auto;max-width:none}.brand{line-height:1}.quote-grid{grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:700px){.brand .brand-lockup{width:154px}.quote-grid{grid-template-columns:1fr}.shop-tabs button{min-width:0}}@media(max-width:359px){.brand .brand-lockup{width:136px}}
+
+/* Hairflix app announcement: native modal behavior, independent from the booking dock. */
+.footer-app-promo{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;text-decoration:underline;text-underline-offset:4px}
+.app-promo{position:fixed;inset:0;width:min(880px,calc(100% - 40px));max-width:none;max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);margin:auto;padding:0;overflow:auto;overscroll-behavior:contain;border:1px solid #ffffff26;border-radius:22px;background:var(--paper);color:var(--ink);box-shadow:0 32px 100px #0008}
+.app-promo::backdrop{background:#0e0c0bcc;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}
+.app-promo-layout{display:grid;grid-template-columns:46% 54%;min-height:550px}
+.app-promo-art{position:relative;overflow:hidden;background:#eee4d6;min-height:100%}
+.app-promo-art img{height:100%;width:100%;object-fit:cover;object-position:center}
+.app-promo-art>span{position:absolute;bottom:14px;left:16px;padding:5px 8px;border-radius:4px;background:#f3efe6e8;color:#423c34;font-size:8px;font-weight:600;letter-spacing:1.3px}
+.app-promo-copy{padding:48px 34px 28px;display:flex;flex-direction:column;justify-content:center}
+.app-promo-eyebrow{display:flex;align-items:center;gap:9px;font-size:10px;font-weight:600;letter-spacing:2.1px;margin-bottom:18px;color:var(--red)}
+.app-promo-eyebrow>span{width:9px;height:20px;background:repeating-linear-gradient(-35deg,var(--red) 0 5px,var(--paper) 5px 9px);border-radius:3px;transform:rotate(10deg)}
+.app-promo h2{font-size:clamp(46px,4.7vw,62px);line-height:.97;font-weight:700;letter-spacing:-.015em;margin-bottom:20px}
+.app-promo h2 em{color:var(--red);font-style:normal}
+#app-promo-description{font-size:14px;line-height:1.7;color:#625a50;max-width:32ch}
+.app-promo-features{display:grid;gap:13px;padding:22px 0;margin:18px 0 12px;border-top:1px solid #17171720;border-bottom:1px solid #17171720}
+.app-promo-features>span{display:flex;gap:12px;align-items:center;font-size:13px;font-weight:600}
+.app-promo-features svg{width:21px;height:21px;fill:none;stroke:var(--red);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.app-promo-primary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;padding:14px 18px;border-radius:9px;background:var(--red);color:#fff;font-size:14px;font-weight:600;transition:background .2s}
+.app-promo-primary:hover{background:var(--red-hover)}
+.app-promo-primary>span{font-size:23px;line-height:1}
+.app-promo-note{font-size:10px;line-height:1.6;text-align:center;color:#6c6258;margin-top:11px}
+.app-promo-book{margin-top:22px;font-size:11px;line-height:1.6;text-align:center;color:#625a50}
+.app-promo-book strong{color:var(--ink);white-space:nowrap;text-decoration:underline;text-underline-offset:3px}
+.app-promo-close{position:absolute;z-index:2;right:12px;top:12px;display:grid;place-items:center;width:40px;height:40px;padding:0;border:1px solid #17171725;border-radius:50%;background:#f3efe6ed;color:var(--ink);transition:background .2s}
+.app-promo-close:hover{background:#fff}
+.app-promo:focus-visible{outline:2px solid var(--red)}
+@media(min-width:641px){.app-promo[open]{animation:app-promo-enter .3s var(--ease) both}}
+@keyframes app-promo-enter{from{opacity:0;transform:translateY(15px) scale(.98)}to{opacity:1;transform:none}}
+@media(max-width:640px){.app-promo{width:calc(100% - 24px);max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);border-radius:18px}.app-promo-layout{display:flex;flex-direction:column;min-height:0}.app-promo-art{min-height:0;height:230px;flex-shrink:0;background:#eee4d6}.app-promo-art img{object-fit:contain}.app-promo-art>span{font-size:7px;bottom:10px;left:12px}.app-promo-copy{padding:23px 24px}.app-promo-eyebrow{margin-bottom:12px;font-size:9px}.app-promo h2{font-size:44px;margin-bottom:14px}.app-promo-features{gap:10px;padding:15px 0;margin:15px 0}.app-promo-features>span{font-size:12px}.app-promo-book{margin-top:16px}.app-promo-close{width:38px;height:38px}}
+@media(max-width:360px){.app-promo-copy{padding:21px 19px}.app-promo h2{font-size:40px}.app-promo-art{height:200px}}
+@media(prefers-reduced-motion:reduce){.app-promo[open]{animation:none}.app-promo-primary,.app-promo-close{transition:none}}
