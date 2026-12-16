@@ -750,7 +750,7 @@ test("public web bookings share the staff calendar without exposing contact data
   const catalog = await f.req(path);
   const scottsdale = catalog.locations.find((location) => location.id === "scottsdale");
   assert.deepEqual(scottsdale.services.find((service) => service.id === serviceId), {
-    id: serviceId, barberId: dan.id, barber: "Dan", name: "Haircut",
+    id: serviceId, barberId: dan.id, barber: "Dan", barberPhoto: "/assets/dan-scottsdale.webp", name: "Haircut",
     minutes: 30, totalCents: 3500, lastDate: "2027-02-22",
   });
   const booking = {
@@ -781,4 +781,34 @@ test("public web bookings share the staff calendar without exposing contact data
   assert.equal(state.customers.filter((customer) => customer.email === booking.email).length, 1);
   assert.equal(state.customers.find((customer) => customer.email === booking.email).marketingConsent, false);
   assert.equal((await f.req("state")).status, 401);
+});
+
+test("Scottsdale setup publishes the shared menu once and preserves an owner edit", async (t) => {
+  const f = await fixture(t, { APP_SCOTTSDALE_SETUP: "true" });
+  const path = "public-booking";
+  const [catalog] = await Promise.all([f.req(path), f.req(path)]);
+  assert.equal(catalog.locations.find((l) => l.id === "university").services.length, 0);
+  const menu = catalog.locations.find((l) => l.id === "scottsdale").services;
+  assert.equal(menu.length, 21);
+  const dan = menu.filter((s) => s.barber === "Dan");
+  const lara = menu.filter((s) => s.barber === "Lara");
+  assert.equal(dan.length, 10);
+  assert.equal(lara.length, 10);
+  assert.ok(dan.every((s) => s.barberPhoto === "/assets/dan-scottsdale.webp"));
+  assert.ok(lara.every((s) => s.barberPhoto === "/assets/lara-scottsdale.png"));
+  const haircut = dan.find((s) => s.name === "Regular haircut");
+  assert.equal(haircut.totalCents, 3500);
+  assert.equal(haircut.minutes, 20);
+  const query = new URLSearchParams({ locationId: "scottsdale", barberId: haircut.barberId,
+    serviceId: haircut.id, date: "2026-11-25" });
+  const { starts } = await f.req(path + "?" + query);
+  assert.equal(starts[0], 540);
+  assert.equal(starts.at(-1), 1050);
+  const state = (await f.req("state", null, f.owner.token)).state;
+  const saved = state.services.find((s) => s.id === haircut.id);
+  assert.equal((await f.act(f.owner, "service.save", { ...saved, cents: 3700 })).status, 200);
+  f.restart();
+  const refreshed = (await f.req(path)).locations.find((l) => l.id === "scottsdale").services;
+  assert.equal(refreshed.length, menu.length);
+  assert.equal(refreshed.find((s) => s.id === haircut.id).totalCents, 3700);
 });

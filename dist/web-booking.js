@@ -44,9 +44,10 @@ function chooseShop(id) {
   date = undefined;
   start = undefined;
 }
-function button(label, type, value, selected, detail = "") {
+function button(label, type, value, selected, detail = "", photo = "") {
   return `<button class="booking-choice" type="button" data-action="${type}" data-value="${escapeHtml(value)}"${selected === undefined ? "" : ` aria-pressed="${selected}"`}>
-    <strong>${escapeHtml(label)}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}
+    ${photo ? `<img class="choice-photo" src="${escapeHtml(photo)}" alt="" width="104" height="104">` : ""}
+    <div><strong>${escapeHtml(label)}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</div>
   </button>`;
 }
 function actions(next, ready = true) {
@@ -56,20 +57,20 @@ function actions(next, ready = true) {
   </div>`;
 }
 function shopStep() {
-  return `<div class="booking-choices">${shops.map((item) =>
-    button(item.id === "university" ? "University · Tempe" : item.label, "shop", item.id, item.id === shop?.id, item.address),
+  return `<div class="booking-choices" role="group" aria-label="Locations">${shops.map((item) =>
+    button(item.id === "university" ? "University · Tempe" : item.label,
+      "shop", item.id, item.id === shop?.id, item.address, "/assets/" + item.photo),
   ).join("")}</div>${actions("Continue", !!shop)}`;
 }
 function serviceStep() {
   const services = servicesAtShop();
-  const barbers = new Map(services.map((item) => [item.barberId, item.barber]));
+  const barbers = new Map(services.map((item) => [item.barberId, item]));
   if (!barbers.size) return `<p>Online booking is closed for this shop. Call <a href="tel:${shop.tel}">${shop.phone}</a> to ask about an appointment.</p>${actions("")}`;
-  return `<div class="booking-field"><label for="booking-barber">Barber</label>
-    <select id="booking-barber">${Array.from(barbers, ([id, name]) =>
-      `<option value="${escapeHtml(id)}" ${id === barberId ? "selected" : ""}>${escapeHtml(name)}</option>`,
-    ).join("")}</select>
-  </div>
-  <div class="booking-choices" role="group" aria-label="Services">${services.filter((item) => item.barberId === barberId).map((item) =>
+  return `<div class="booking-choices barber-choices" role="group" aria-label="Barbers">${Array.from(barbers, ([id, item]) =>
+    button(item.barber, "barber", id, id === barberId, "", item.barberPhoto),
+  ).join("")}</div>
+  <h3 class="service-heading">Services</h3>
+  <div class="booking-choices service-choices" role="group" aria-label="Services">${services.filter((item) => item.barberId === barberId).map((item) =>
     button(item.name, "service", item.id, service?.id === item.id, `${item.minutes} min · ${usd.format(item.totalCents / 100)}`),
   ).join("")}</div>${actions("Continue", !!service)}`;
 }
@@ -162,6 +163,12 @@ panel.addEventListener("click", (event) => {
   const { action, value } = control.dataset;
   issue = "";
   if (action === "shop") chooseShop(value);
+  if (action === "barber") {
+    barberId = value;
+    service = undefined;
+    date = undefined;
+    start = undefined;
+  }
   if (action === "service") {
     service = servicesAtShop().find((item) => item.id === value);
     date = undefined;
@@ -182,13 +189,6 @@ panel.addEventListener("click", (event) => {
   )?.focus();
 });
 panel.addEventListener("change", (event) => {
-  if (event.target.id === "booking-barber") {
-    barberId = event.target.value;
-    service = undefined;
-    issue = "";
-    render();
-    panel.querySelector("#booking-barber").focus();
-  }
   if (event.target.id === "booking-date") {
     date = event.target.value;
     void loadTimes();

@@ -103,3 +103,26 @@
   .booking-aside { margin-top: 0; }
   .booking-aside img { display: none; }
 }
+.booking-choice[data-action="shop"],
+.booking-choice[data-action="barber"] {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+.choice-photo {
+  flex: 0 0 auto;
+  width: 4rem;
+  height: 4rem;
+  border-radius: .35rem;
+  object-fit: cover;
+  background: var(--field);
+}
+.barber-choices, .service-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.barber-choices .booking-choice { min-width: 0; }
+.service-heading { margin-top: 1.25rem; font-size: 1.5rem; }
+@media (max-width: 380px) {
+  .barber-choices .choice-photo { width: 2.75rem; height: 2.75rem; }
+  .barber-choices .booking-choice { gap: .45rem; padding-inline: .5rem; }
+  .service-choices { grid-template-columns: 1fr; }
+}
+.choice-photo[src$="/lara-scottsdale.png"] { object-position: 88% center; }

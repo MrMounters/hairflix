@@ -1,3 +1,4 @@
+import { SCOTTSDALE_MENU_SETUP, scottsdaleBarberPhoto, seedScottsdaleBooking } from "./scottsdale-menu.mjs";
 import { deliverNotifications } from "./delivery.mjs";
 import {
   randomBytes,
@@ -483,6 +484,17 @@ export function createPlatformApp(env = {}, deps = {}) {
     const { taxBps } = resolveSettings(records, "money", service.locationId, service.barberId);
     return service.cents + Math.round(service.cents * taxBps / 10000);
   }
+  async function bookingRecords() {
+    if (!publicBookingOpen()) return {};
+    const { records } = await (await repo()).read();
+    if (env.APP_SCOTTSDALE_SETUP !== "true" || records[SCOTTSDALE_MENU_SETUP]) return records;
+    return transaction((draft) => {
+      const at = clock();
+      ensureScottsdaleRoster(draft, at);
+      seedScottsdaleBooking(draft, at);
+      return draft;
+    });
+  }
   function publicCatalog(records) {
     return {
       today: dayNow(clock()),
@@ -497,6 +509,7 @@ export function createPlatformApp(env = {}, deps = {}) {
             id: service.id,
             barberId: barber.id,
             barber: barber.name,
+            barberPhoto: scottsdaleBarberPhoto(barber, location.id),
             name: service.name,
             minutes: service.minutes,
             totalCents: publicPrice(records, service),
@@ -2160,7 +2173,7 @@ export function createPlatformApp(env = {}, deps = {}) {
           cors,
         );
       if (req.path === "/api/platform/public-booking" && req.method === "GET") {
-        const records = publicBookingOpen() ? (await (await repo()).read()).records : {};
+        const records = await bookingRecords();
         const query = req.query || {};
         return response(200, query.date ? publicTimes(records, query) : publicCatalog(records), cors);
       }
