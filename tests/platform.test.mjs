@@ -542,6 +542,16 @@ test("shop-funded rewards preserve the performing barber share and settle only o
     state.ledger.find((x) => x.id === reward.id).appliedCreditCents,
     1000,
   );
+  const customer = (await f.req("state", null, f.customer.token)).state;
+  assert.equal(customer.rewardsPrograms.find((program) => program.locationId === v.locationId).creditCents, 1000);
+  const feedback = { id: v.id, rating: 5, note: "Thanks for the cut." };
+  assert.equal((await f.act(f.barber, "visit.feedback", feedback)).status, 403);
+  assert.equal((await f.act(f.customer, "visit.feedback", { ...feedback, rating: 6 })).status, 400);
+  assert.equal((await f.act(f.customer, "visit.feedback", feedback)).status, 200);
+  const readVisit = async (actor) => (await f.req("state", null, actor.token)).state.visits.find((visit) => visit.id === v.id);
+  assert.equal((await readVisit(f.owner)).customerFeedback.note, feedback.note);
+  assert.equal((await readVisit(f.customer)).customerFeedback.rating, 5);
+  assert.equal((await readVisit(f.barber)).customerFeedback, undefined);
 });
 test("notification failures stay blocked or require review; opt-out cancels queued marketing", async (t) => {
   const f = await fixture(t);
@@ -727,6 +737,7 @@ test("Scottsdale roster, weekly booking and block flow preserve staff records an
   const customer = await customerState();
   assert.equal(customer.visits.length, 2);
   assert.ok(customer.visits.every((v) => !Object.hasOwn(v, "appointmentNotes")));
+  assert.ok(customer.visits.every((v) => v.barberName === "Dan"));
   assert.ok(!customer.notifications.some((item) => item.type === "booking"));
 });
 
@@ -940,6 +951,13 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
   assert.equal((await f.req("auth/booking-account", { handoff })).status, 401);
   assert.equal((await f.req("state", null, newAccount.token)).state.visits[0].id, booked.id);
   assert.equal((await f.req("state", null, undefined, false, browser)).user.id, newAccount.user.id);
+  const customerBarber = (await f.req("state", null, undefined, false, browser)).state.customerBarbers
+    .find((barber) => barber.id === appointment.barberId);
+  assert.equal(customerBarber.services[0].id, appointment.serviceIds[0]);
+  assert.equal(customerBarber.messageEnabled, true);
+  assert.equal(customerBarber.phone, undefined);
+  assert.equal((await f.act(newAccount, "barber.favorite", { barberId: customerBarber.id, saved: true })).status, 200);
+  assert.deepEqual((await f.req("state", null, undefined, false, browser)).state.favoriteBarbers, [customerBarber.id]);
   assert.equal((await f.req("state", null, browser.cookie.split("=")[1])).status, 401);
   assert.equal((await f.req("public-booking", appointment)).id, booked.id);
   assert.equal((await f.req("public-booking", { ...appointment, start: 690,

@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -27,4 +27,8 @@ run(
 );
 
 mkdirSync(root + "dist/account", { recursive: true });
-copyFileSync(root + "dist/portal/index.html", root + "dist/account/index.html");
+const account = readFileSync(root + "dist/portal/index.html", "utf8")
+  .replace("initial-scale=1, shrink-to-fit=no", "initial-scale=1, viewport-fit=cover")
+  .replace("<title>Hairflix</title>", '<title>Hairflix Account</title><meta name="theme-color" content="#101113" />')
+  .replace('<style id="expo-reset">', '<style id="expo-reset">html, body { background-color: #101113; }');
+writeFileSync(root + "dist/account/index.html", account);

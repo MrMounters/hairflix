@@ -5,6 +5,7 @@ import {
   Switch,
   Image,
   Alert,
+  Platform,
   Pressable,
   StyleSheet,
 } from "react-native";
@@ -104,12 +105,14 @@ export function BookingForm({
   barberId = "",
   locationId,
   initialDate,
+  initialServiceIds,
   done,
 }: {
   customerId?: string;
   barberId?: string;
   locationId?: string;
   initialDate?: string;
+  initialServiceIds?: string[];
   done: (visit: RecordData) => void;
 }) {
   const { snapshot } = usePlatform();
@@ -137,7 +140,7 @@ export function BookingForm({
   const [walk, W] = useState(false);
   const [date, D] = useState(initialDate || dateNow());
   const [time, T] = useState("10:00");
-  const [services, S] = useState<string[]>([]);
+  const [services, S] = useState<string[]>(initialServiceIds || []);
   const [search, Search] = useState("");
   const [name, N] = useState("");
   const [notes, Notes] = useState("");
@@ -705,28 +708,48 @@ const formStyles = StyleSheet.create({
 });
 export function VisitScreen({ id, done }: { id: string; done: () => void }) {
   const { snapshot, act } = usePlatform(),
-    { user, state } = snapshot!,
-    { send, error, busy } = useSubmit();
+    { user, state, locations } = snapshot!,
+    { send, error, busy, setError } = useSubmit();
   const v = state.visits.find((x: RecordData) => x.id === id);
   const [date, D] = useState(v?.date || dateNow()),
     [time, T] = useState(clockTime(v?.start || 600)),
     [tip, I] = useState("0"),
     [notes, N] = useState(v?.customerNotes || ""),
     [shared, H] = useState(!!v?.shareNotesWithBarber),
-    [bid, B] = useState(v?.barberId || "");
+    [bid, B] = useState(v?.barberId || ""),
+    [rescheduling, setRescheduling] = useState(false);
   if (!v) return <Text style={s.muted}>This appointment is unavailable.</Text>;
   const staff = user.role !== "customer";
   const action = (type: string, p: RecordData = {}) =>
     void send("visit." + type, { id: v.id, revision: v.revision, ...p });
-  const deadline =
-    Date.parse(`${v.date}T${clockTime(v.start)}:00-07:00`) -
-    v.policy.cancellationHours * 3600000;
+  const startAt = Date.parse(`${v.date}T${clockTime(v.start)}:00-07:00`);
+  const deadline = startAt - v.policy.cancellationHours * 3600000;
   const hours = Math.max(0, Math.floor((deadline - Date.now()) / 3600000));
+  const visitWhen = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit",
+  }).format(new Date(startAt));
+  const canReschedule = staff || (v.policy.allowReschedule && Date.now() <= startAt - v.policy.rescheduleHours * 3600000);
+  function confirmCancel() {
+    const message = Date.now() > deadline
+      ? "You’re inside the cancellation notice window. The shop’s saved cancellation terms apply."
+      : "Cancel this appointment?";
+    if (!staff && Platform.OS === "web") {
+      if (window.confirm(message)) action("cancel");
+      return;
+    }
+    Alert.alert("Cancel appointment?", message, [
+      { text: "Keep appointment" },
+      { text: "Cancel appointment", style: "destructive", onPress: () => action("cancel") },
+    ]);
+  }
   return (
     <>
       <Title
-        title={v.client}
-        sub={`${v.date} · ${clockTime(v.start)} · ${v.status.replaceAll("_", " ")}`}
+        title={staff ? v.client : v.services.map((service: RecordData) => service.name).join(" + ")}
+        sub={staff
+          ? `${v.date} · ${clockTime(v.start)} · ${v.status.replaceAll("_", " ")}`
+          : [visitWhen, v.barberName && "With " + v.barberName, locations.find((location) => location.id === v.locationId)?.name].filter(Boolean).join(" · ")}
       />
       <Card>
         {v.services.map((x: RecordData, i: number) => (
@@ -745,8 +768,8 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
         )}
         <Line label="Tip" value={dollars(v.tipCents)} />
         <Line label="Total" value={dollars(v.totalCents)} strong />
-        <Line label="Approval" value={v.approvalStatus} />
-        <Line label="Payment" value={v.paymentStatus} />
+        {(staff || v.status === "completed") && <Line label="Approval" value={v.approvalStatus.replaceAll("_", " ")} />}
+        <Line label="Payment" value={staff ? v.paymentStatus : v.paymentStatus === "paid" ? "Paid" : "Pay at the shop"} />
         {v.source === "pilot" && (
           <Text style={s.muted}>Test appointment</Text>
         )}
@@ -757,21 +780,33 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
           <Text style={s.text}>{v.appointmentNotes}</Text>
         </View>
       )}
-      {["booked", "needs_reassignment"].includes(v.status) && (
+      {user.role === "owner" && v.customerFeedback && (
+        <Card>
+          <Text style={s.h2}>Private customer feedback</Text>
+          <Text style={s.text}>{v.customerFeedback.rating} out of 5</Text>
+          {!!v.customerFeedback.note && <Text style={s.muted}>{v.customerFeedback.note}</Text>}
+        </Card>
+      )}
+      {["booked", "needs_reassignment"].includes(v.status) && (staff || Date.now() < startAt) && (
         <>
-          <Field label="New date YYYY-MM-DD" value={date} onChangeText={D} />
-          <Field label="New time HH:MM" value={time} onChangeText={T} />
-          <Button
-            label="Reschedule"
-            disabled={busy}
-            onPress={() => {
-              try {
-                action("reschedule", { date, start: parseTime(time) });
-              } catch (e) {
-                Alert.alert("Time", (e as Error).message);
-              }
-            }}
-          />
+          {!staff && canReschedule && !rescheduling &&
+            <Button label="Reschedule" icon="calendar-outline" onPress={() => setRescheduling(true)} />}
+          {canReschedule && (staff || rescheduling) && (
+            <>
+              <Field label="New date YYYY-MM-DD" value={date} onChangeText={D} />
+              <Field label="New time HH:MM" value={time} onChangeText={T} />
+              <Button label={staff ? "Reschedule" : "Confirm new time"} disabled={busy} onPress={() => {
+                try {
+                  const start = parseTime(time);
+                  if (staff) action("reschedule", { date, start });
+                  else void send("visit.reschedule", { id: v.id, revision: v.revision, date, start }, () => setRescheduling(false));
+                } catch (e) {
+                  if (staff) Alert.alert("Time", (e as Error).message);
+                  else setError((e as Error).message);
+                }
+              }} />
+            </>
+          )}
           {user.role === "owner" && (
             <>
               <Picker
@@ -805,22 +840,7 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
             label="Cancel appointment"
             secondary
             disabled={busy}
-            onPress={() =>
-              Alert.alert(
-                "Cancel appointment?",
-                Date.now() > deadline
-                  ? "Inside the notice window. Saved cancellation terms apply."
-                  : "Within the cancellation notice window.",
-                [
-                  { text: "Keep appointment" },
-                  {
-                    text: "Cancel appointment",
-                    style: "destructive",
-                    onPress: () => action("cancel"),
-                  },
-                ],
-              )
-            }
+            onPress={confirmCancel}
           />
           <Text style={s.muted}>
             {hours
@@ -874,12 +894,12 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
       )}
       {v.status === "completed" && (
         <>
-          <Field
+          {(staff || v.approvalStatus === "requested") && <Field
             label="Optional tip ($)"
             keyboardType="decimal-pad"
             value={tip}
             onChangeText={I}
-          />
+          />}
           {!staff && v.approvalStatus === "requested" && (
             <Button
               label="Approve this ticket"
@@ -961,7 +981,7 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
         </>
       )}
       {!!error && <Text style={s.error}>{error}</Text>}
-      <Button label="Back to calendar" secondary onPress={done} />
+      {staff && <Button label="Back to calendar" secondary onPress={done} />}
     </>
   );
 }

@@ -827,15 +827,23 @@ export function createPlatformApp(env = {}, deps = {}) {
     if (type === "visits")
       return rows(r, type)
         .filter((v) => allowed(u, v))
-        .map((v) => ({
-          ...v,
-          ...(u.role === "customer"
-            ? { agreement: undefined, appointmentNotes: undefined }
-            : {}),
-          ...(u.role !== "customer" && !v.shareNotesWithBarber
-            ? { customerNotes: undefined }
-            : {}),
-        }));
+        .map((v) => {
+          if (u.role !== "customer")
+            return {
+              ...v,
+              ...(!v.shareNotesWithBarber ? { customerNotes: undefined } : {}),
+              ...(u.role === "owner" ? { customerFeedback: r[key("visit-feedback", v.id)] } : {}),
+            };
+          const barber = r[key("users", v.barberId)];
+          return {
+            ...v,
+            agreement: undefined,
+            appointmentNotes: undefined,
+            barberName: barber?.name,
+            barberPhoto: barber && scottsdaleBarberPhoto(barber, v.locationId),
+            customerFeedback: r[key("visit-feedback", v.id)],
+          };
+        });
     if (type === "blocks")
       return rows(r, type)
         .map((x) =>
@@ -1065,6 +1073,19 @@ export function createPlatformApp(env = {}, deps = {}) {
           { settingsId: saved.id },
         );
       return saved;
+    }
+    if (type === "barber.favorite") {
+      const barber = r[key("users", p.barberId)];
+      check(u.role === "customer" && barber?.role === "barber" && barber.active, "Choose an active barber.", 403);
+      check(typeof p.saved === "boolean", "Choose whether to save this barber.");
+      const user = r[key("users", u.id)];
+      const favorites = new Set(user.favoriteBarbers || []);
+      if (p.saved) {
+        check(favorites.has(barber.id) || favorites.size < 50, "Remove a favorite before adding another.");
+        favorites.add(barber.id);
+      } else favorites.delete(barber.id);
+      user.favoriteBarbers = [...favorites];
+      return { saved: p.saved };
     }
     if (type === "user.update") {
       const target = r[key("users", p.id || u.id)];
@@ -1420,6 +1441,18 @@ export function createPlatformApp(env = {}, deps = {}) {
       return result;
     }
     if (type === "visit.book") return bookVisit(r, u, p);
+    if (type === "visit.feedback") {
+      const visit = r[key("visits", p.id)];
+      check(u.role === "customer" && visit?.customerId === u.id, "This visit is private.", 403);
+      check(visit.status === "completed", "You can leave feedback after your visit.", 409);
+      check(Number.isInteger(p.rating) && p.rating >= 1 && p.rating <= 5, "Choose a rating from 1 to 5.");
+      check(typeof p.note === "string" && p.note.length <= 1000, "Keep feedback to 1,000 characters.");
+      const feedback = { rating: p.rating, note: p.note.trim(), at: clock() };
+      const feedbackKey = key("visit-feedback", visit.id);
+      if (!r[feedbackKey]) notify(r, owners(r), "feedback", "New private visit feedback", "Open the visit to read the feedback.", { visitId: visit.id });
+      r[feedbackKey] = feedback;
+      return feedback;
+    }
     const visitActions = [
       "visit.cancel",
       "visit.reschedule",
@@ -2209,6 +2242,9 @@ export function createPlatformApp(env = {}, deps = {}) {
       record.email = "deleted-" + u.id + "@invalid.local";
       record.phone = "";
       record.passwordHash = "";
+      delete record.favoriteBarbers;
+      for (const visit of rows(r, "visits"))
+        if (visit.customerId === u.id) delete r[key("visit-feedback", visit.id)];
       for (const s of rows(r, "sessions"))
         if (s.userId === u.id) delete r[key("sessions", s.id)];
       for (const m of rows(r, "media"))
@@ -2671,6 +2707,34 @@ export function createPlatformApp(env = {}, deps = {}) {
         const userPrefs = r[key("settings", "user/" + u.id + "/notifications")];
         state.notificationPreferences =
           userPrefs?.value || DEFAULTS.notifications;
+        if (u.role === "customer") {
+          const menu = publicCatalog(r).locations.flatMap((location) =>
+            location.services.map(({ id, barberId, barberPhoto, name, minutes, cents }) =>
+              ({ id, barberId, barberPhoto, name, minutes, cents, locationId: location.id })));
+          const linkedProfiles = new Map(state.barberProfiles.map((profile) => [profile.id, profile]));
+          state.customerBarbers = rows(r, "users").filter((b) => b.active && b.role === "barber")
+            .flatMap((b) => {
+              const profile = linkedProfiles.get(b.id);
+              const services = menu.filter((service) => service.barberId === b.id);
+              if (!profile && !services.length) return [];
+              return [{
+                ...profile,
+                id: b.id,
+                name: b.name,
+                locations: b.locations,
+                photo: services.find((service) => service.barberPhoto)?.barberPhoto,
+                messageEnabled: !!profile,
+                services,
+              }];
+            });
+          state.favoriteBarbers = u.favoriteBarbers || [];
+          state.rewardsPrograms = LOCATIONS.flatMap(({ id }) => {
+            const policy = resolveSettings(r, "retention", id);
+            return policy.loyaltyEnabled
+              ? [{ locationId: id, visits: policy.loyaltyVisits, creditCents: policy.loyaltyRewardCents }]
+              : [];
+          });
+        }
         return response(
           200,
           {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -46,6 +46,19 @@ import {
 } from "./flows";
 import { Team, Customers, Reports, Growth } from "./admin";
 import { StaffCalendar, BlockDetails } from "./calendar";
+import {
+  BarberPortrait, CustomerAccount, CustomerBarberProfile, CustomerFeedback, CustomerHome, CustomerMemories,
+  CustomerRewards, CustomerShop, CustomerVisits, type CustomerBarber,
+} from "./customer";
+
+const customerTabs = [
+  { id: "home", label: "Home", icon: "home-outline" },
+  { id: "calendar", label: "Visits", icon: "calendar-outline" },
+  { id: "booking", label: "Book", icon: "add" },
+  { id: "messages", label: "Messages", icon: "chatbubble-ellipses-outline" },
+  { id: "settings", label: "Account", icon: "person-circle-outline" },
+] as const;
+
 function PhoneVerification({
   customer,
   linking,
@@ -271,6 +284,20 @@ function AccountDetails() {
           <Button label="Set up owner text sign-in" secondary onPress={() => setVerifyingOwner(true)} />
         </>
       )}
+      {snapshot!.user.role === "customer" && (
+        <Button label="Delete my account" secondary disabled={busy} onPress={() => {
+          const message = "Your profile and photos will be removed. Required transaction history is retained.";
+          const remove = () => void act("account.delete", {}).catch(() => {});
+          if (Platform.OS === "web") {
+            if (window.confirm(message)) remove();
+          } else {
+            Alert.alert("Delete account?", message, [
+              { text: "Keep account" },
+              { text: "Delete account", style: "destructive", onPress: remove },
+            ]);
+          }
+        }} />
+      )}
     </>
   );
 }
@@ -288,7 +315,11 @@ function AppContent() {
     [bid, B] = useState(""),
     [scope, S] = useState("organization"),
     [refreshing, R] = useState(false);
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const done = () => P(null);
+  useEffect(() => {
+    if (snapshot?.user.role === "customer") scroller.current?.scrollTo({ y: 0, animated: false });
+  }, [snapshot?.user.role, tab, page, thread]);
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener(
       (response) => {
@@ -340,6 +371,26 @@ function AppContent() {
   };
   const staff = user && user.role !== "customer",
     owner = user?.role === "owner";
+  const customerBarbers: CustomerBarber[] = state.customerBarbers || [];
+  const selectTab = (id: string) => {
+    T(id);
+    P(null);
+    client.clearError();
+  };
+  const bookCustomer = (locationId?: string, barberId?: string, serviceIds?: string[]) => {
+    const rosterBarber = customerBarbers.find((barber) => barber.id === barberId && !barber.messageEnabled);
+    if (!customerWeb && !rosterBarber) {
+      navigate("booking", { locationId, barberId, serviceIds });
+      return;
+    }
+    const query = new URLSearchParams();
+    if (locationId) query.set("location", locationId);
+    if (barberId) query.set("barber", barberId);
+    serviceIds?.forEach((id) => query.append("service", id));
+    const path = "/book.html" + (query.size ? "?" + query : "");
+    if (Platform.OS === "web") window.location.assign(path);
+    else void Linking.openURL(new URL(path, process.env.EXPO_PUBLIC_APP_API_URL || "https://www.hairflixbarbershop.com").href);
+  };
   const notificationCount =
     state?.notifications.filter((n: RecordData) => !n.readAt).length || 0;
   const unread = (t: RecordData) =>
@@ -352,7 +403,8 @@ function AppContent() {
   const name = (id: string) =>
     id === "shop"
       ? "Hairflix team"
-      : state.users.find((u: RecordData) => u.id === id)?.name ||
+      : customerBarbers.find((barber) => barber.id === id)?.name ||
+        state.users.find((u: RecordData) => u.id === id)?.name ||
         state.customers.find((u: RecordData) => u.id === id)?.name ||
         "Customer";
   const goThread = (id: string) => {
@@ -413,6 +465,7 @@ function AppContent() {
     }
   }
   function home() {
+    if (!staff) return <CustomerHome open={navigate} book={bookCustomer} visits={() => selectTab("calendar")} />;
     const attention = state.visits.filter(
       (v: RecordData) =>
         v.status === "needs_reassignment" ||
@@ -425,9 +478,7 @@ function AppContent() {
           sub={
             owner
               ? "Two locations. One clear view."
-              : staff
-                ? "Your chair. Your clients. Your day."
-                : "Keep your next cut close."
+              : "Your chair. Your clients. Your day."
           }
         />
         {!capabilities.liveBooking && (
@@ -441,8 +492,8 @@ function AppContent() {
             label={`${notificationCount} unread updates`}
             onPress={() => T("notifications")}
           />
-          <Chip label="New booking" onPress={() => customerWeb ? window.location.assign("/book.html") : navigate("booking")} />
-          {staff && <Chip label="Time off" onPress={() => navigate("block")} />}
+          <Chip label="New booking" onPress={() => navigate("booking")} />
+          <Chip label="Time off" onPress={() => navigate("block")} />
         </View>
         {attention.length > 0 && <Title title="Needs attention" />}
         {attention.map(visitCard)}
@@ -464,107 +515,20 @@ function AppContent() {
             </Text>
           </Card>
         )}
-        {!staff && (
-          <>
-            <Title title="Hairflix Rewards" sub="Your paid visits and available shop credit live here." />
-            {state.ledger
-              .filter((x: RecordData) => x.kind === "loyalty-reward")
-              .map((x: RecordData) => (
-                <Card key={x.id}>
-                  <Text style={s.h2}>{dollars(x.amountCents)} shop credit</Text>
-                  <Text style={s.muted}>
-                    {x.redeemedAt
-                      ? "Redeemed"
-                      : "Ask the shop to apply this reward."}
-                  </Text>
-                </Card>
-              ))}
-            <Line
-              label="Paid visits earned"
-              value={String(
-                state.ledger.filter(
-                  (x: RecordData) => x.kind === "loyalty-earned",
-                ).length,
-              )}
-            />
-          </>
-        )}
-        {!staff && (
-          <>
-            <Title title="Find your barber" />
-            {state.barberProfiles?.map((b: RecordData) => (
-              <Pressable
-                key={b.id}
-                accessibilityRole="button"
-                onPress={() => navigate("barber", { id: b.id })}
-              >
-                <Card>
-                  {b.avatarMediaId && (
-                    <Photo media={{ id: b.avatarMediaId, caption: b.name }} />
-                  )}
-                  <Text style={s.h2}>{b.name}</Text>
-                  <Text style={s.muted}>
-                    {b.specialty ||
-                      b.locations
-                        .map(
-                          (id: string) =>
-                            locations.find((l) => l.id === id)?.name,
-                        )
-                        .join(" · ")}
-                  </Text>
-                  <Text style={s.link}>View services & work →</Text>
-                </Card>
-              </Pressable>
-            ))}
-          </>
-        )}
       </>
     );
   }
   function calendar() {
-    if (staff) {
-      const staffLocation = loc || (owner ? "scottsdale" : user.locations[0]);
-      return (
-        <StaffCalendar
-          date={date}
-          location={staffLocation}
-          notice={notice}
-          setDate={(day) => {
-            D(day);
-            setNotice("");
-          }}
-          setLocation={(location) => {
-            L(location);
-            setNotice("");
-          }}
-          navigate={navigate}
-        />
-      );
-    }
+    if (!staff) return <CustomerVisits open={navigate} book={bookCustomer} />;
     return (
-      <>
-        <Title title={owner ? "Master calendar" : "Your calendar"} />
-        <Picker
-          label="Location"
-          items={[{ id: "all", name: "All locations" }, ...locations]}
-          value={loc || "all"}
-          onChange={L}
-        />
-        <Field label="Date YYYY-MM-DD" value={date} onChangeText={D} />
-        <Button
-          label="Add booking"
-          icon="add"
-          onPress={() => navigate("booking")}
-        />
-        {state.visits
-          .filter(
-            (v: RecordData) =>
-              v.date === date &&
-              (!loc || loc === "all" || v.locationId === loc),
-          )
-          .sort((a: RecordData, b: RecordData) => a.start - b.start)
-          .map(visitCard)}
-      </>
+      <StaffCalendar
+        date={date}
+        location={loc || (owner ? "scottsdale" : user.locations[0])}
+        notice={notice}
+        setDate={(day) => { D(day); setNotice(""); }}
+        setLocation={(location) => { L(location); setNotice(""); }}
+        navigate={navigate}
+      />
     );
   }
   function messages() {
@@ -676,7 +640,9 @@ function AppContent() {
           >
             <Card>
               <View style={s.row}>
-                <ClientAvatar name={name(t.customerId)} />
+                {!staff && customerBarbers.some((barber) => barber.id === t.barberId)
+                  ? <BarberPortrait barber={customerBarbers.find((barber) => barber.id === t.barberId)!} />
+                  : <ClientAvatar name={name(staff ? t.customerId : t.barberId)} />}
                 <View style={{ flex: 1 }}>
                   <Text style={s.h2}>
                     {name(user.role === "customer" ? t.barberId : t.customerId)}
@@ -778,6 +744,10 @@ function AppContent() {
     );
   }
   function settings() {
+    if (!staff) return (
+      <CustomerAccount open={navigate} visits={() => selectTab("calendar")}
+        signOut={() => void logout().then(() => selectTab("home")).catch(() => {})} />
+    );
     const scopes = owner
       ? [
           { id: "organization", name: "Entire shop" },
@@ -906,14 +876,6 @@ function AppContent() {
             />
           </>
         )}
-        {!staff && (
-          <Button
-            label="My photos"
-            secondary
-            icon="images-outline"
-            onPress={() => navigate("portfolio")}
-          />
-        )}
         <Button
           label="Help & support"
           secondary
@@ -927,29 +889,6 @@ function AppContent() {
           disabled={busy}
           onPress={() => void logout().catch(() => {})}
         />
-        {!staff && (
-          <Button
-            label="Delete my account"
-            secondary
-            onPress={() =>
-              Alert.alert(
-                "Delete account?",
-                "Your profile and photos will be removed. Required transaction history is retained.",
-                [
-                  { text: "Back" },
-                  {
-                    text: "Delete account",
-                    style: "destructive",
-                    onPress: () =>
-                      void act("account.delete", {})
-                        .then(() => logout())
-                        .catch(() => {}),
-                  },
-                ],
-              )
-            }
-          />
-        )}
       </>
     );
   }
@@ -984,6 +923,7 @@ function AppContent() {
             barberId={page.barberId}
             locationId={page.locationId}
             initialDate={page.date}
+            initialServiceIds={page.serviceIds}
           />
         );
       case "block":
@@ -1007,8 +947,24 @@ function AppContent() {
         );
       case "blockDetails":
         return <BlockDetails id={page.id} done={done} />;
-      case "visit":
-        return <VisitScreen id={page.id} done={done} />;
+      case "visit": {
+        const visit = state.visits.find((v: RecordData) => v.id === page.id);
+        const barber = customerBarbers.find((item) => item.id === visit?.barberId);
+        const bookAgain = !!barber?.services.some((service) => service.locationId === visit?.locationId);
+        return (
+          <>
+            <VisitScreen id={page.id} done={done} />
+            {!staff && visit?.status === "completed" && (
+              <>
+                {bookAgain && <Button label="Book again" icon="calendar-outline" onPress={() =>
+                  bookCustomer(visit.locationId, visit.barberId, visit.services.map((service: RecordData) => service.id))} />}
+                <CustomerFeedback visit={visit} />
+              </>
+            )}
+            {!staff && visit && <CustomerShop locationId={visit.locationId} />}
+          </>
+        );
+      }
       case "settings":
         return (
           <SettingsEditor group={page.group} scope={page.scope} done={done} />
@@ -1063,45 +1019,30 @@ function AppContent() {
           </>
         );
       case "barber": {
-        const b = state.barberProfiles.find(
-          (b: RecordData) => b.id === page.id,
-        );
-        if (!b) return <Text style={s.muted}>Barber is unavailable.</Text>;
+        const barber = customerBarbers.find((item) => item.id === page.id);
+        if (!barber) return <Text style={s.muted}>This barber is unavailable.</Text>;
+        return <CustomerBarberProfile barber={barber} book={bookCustomer} message={(id) => {
+          void act("thread.create", { barberId: id }).then((conversation) => {
+            H(conversation.id);
+            selectTab("messages");
+          }).catch(() => {});
+        }} />;
+      }
+      case "rewards":
+        return <CustomerRewards />;
+      case "memories":
+        return <CustomerMemories open={navigate} />;
+      case "payments":
         return (
           <>
-            <Title title={b.name} sub={b.specialty} />
-            {b.avatarMediaId && (
-              <Photo media={{ id: b.avatarMediaId, caption: b.name }} />
-            )}
-            <Text style={s.text}>{b.bio}</Text>
-            <Title title="Services" />
-            {state.services
-              .filter((x: RecordData) => x.active && x.barberId === b.id)
-              .map((x: RecordData) => (
-                <Line
-                  key={x.id}
-                  label={`${x.name} · ${x.minutes} min`}
-                  value={dollars(x.cents)}
-                />
-              ))}
-            <Button
-              label={"Book with " + b.name}
-              onPress={() => navigate("booking", { barberId: b.id })}
-            />
-            <Title title="Recent work" />
-            {state.media
-              .filter(
-                (m: RecordData) =>
-                  m.barberId === b.id &&
-                  m.visibility === "public" &&
-                  m.kind !== "profile",
-              )
-              .map((m: RecordData) => (
-                <Photo key={m.id} media={m} />
-              ))}
+            <Title title="Payment" />
+            <Card>
+              <Text style={s.h2}>Pay at the shop</Text>
+              <Text style={s.muted}>Receipts for recorded payments are in Visits.</Text>
+              <Button label="View my appointments" secondary onPress={() => selectTab("calendar")} />
+            </Card>
           </>
         );
-      }
       case "portfolio":
         return (
           <>
@@ -1109,6 +1050,8 @@ function AppContent() {
               title={staff ? "Portfolio" : "Your haircut photos"}
               sub="Customer photos stay private unless explicitly shared. Publication requests require barber review."
             />
+            {!staff && !state.media.some((m: RecordData) => m.ownerId === user.id) &&
+              <Card><Text style={s.muted}>Photos you save with your visits will appear here.</Text></Card>}
             {user.role === "barber" && (
               <Card>
                 <Text style={s.h2}>Your profile photo</Text>
@@ -1131,7 +1074,7 @@ function AppContent() {
                 barberId={user.role === "barber" ? user.id : bid}
               />
             )}{" "}
-            {state.media.map((m: RecordData) => (
+            {state.media.filter((m: RecordData) => staff || m.ownerId === user.id).map((m: RecordData) => (
               <Card key={m.id}>
                 <Photo media={m} />
                 <Text style={s.text}>{m.caption}</Text>
@@ -1305,7 +1248,12 @@ function AppContent() {
           { padding: 18, borderBottomColor: c.line, borderBottomWidth: 1 },
         ]}
       >
-        <View style={s.row}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Hairflix home"
+          onPress={() => selectTab("home")}
+          style={s.row}
+        >
           <Image
             source={require("../../assets/icon.png")}
             style={{ width: 34, height: 34, borderRadius: 8 }}
@@ -1314,8 +1262,18 @@ function AppContent() {
           <Text style={[s.h2, { marginBottom: 0, letterSpacing: 2 }]}>
             HAIRFLIX
           </Text>
-        </View>
-        {user && (
+        </Pressable>
+        {!staff ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={notificationCount ? `Updates, ${notificationCount} unread` : "Updates"}
+            onPress={() => selectTab("notifications")}
+            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon name="notifications-outline" size={23} color={tab === "notifications" ? c.red : c.text} />
+            {!!notificationCount && <View style={{ width: 7, height: 7, backgroundColor: c.red, borderRadius: 4, position: "absolute", top: 9, right: 10 }} />}
+          </Pressable>
+        ) : (
           <Text style={s.muted}>
             {user.role === "owner"
               ? "Owner HQ"
@@ -1330,9 +1288,10 @@ function AppContent() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
+          ref={scroller}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            padding: 20,
+            padding: staff ? 20 : 16,
             paddingBottom: 35,
             maxWidth: 780,
             width: "100%",
@@ -1374,7 +1333,7 @@ function AppContent() {
                       })
                     : tab
                 }
-                style={{ marginTop: 14 }}
+                style={{ marginTop: staff ? 14 : 0 }}
               >
                 {content()}
               </View>
@@ -1389,7 +1348,30 @@ function AppContent() {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
-      {snapshot && (
+      {!staff ? (
+        <View style={{
+          flexDirection: "row", paddingTop: 10, paddingBottom: 8, borderTopWidth: 1,
+          borderColor: c.line, borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: "#18191c",
+        }}>
+          {customerTabs.map((item) => {
+            const isBook = item.id === "booking";
+            const selected = tab === item.id && page?.kind !== "booking";
+            return (
+              <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.label}
+                accessibilityState={{ selected: isBook ? page?.kind === "booking" : selected }}
+                onPress={isBook ? () => bookCustomer() : () => selectTab(item.id)}
+                style={{ flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", gap: 4, marginTop: isBook ? -28 : 0 }}>
+                {isBook ? (
+                  <View style={{ width: 54, height: 54, borderRadius: 27, borderWidth: 4, borderColor: c.bg, backgroundColor: "#c52836", alignItems: "center", justifyContent: "center" }}>
+                    <Icon name={item.icon} size={26} color="#fff" />
+                  </View>
+                ) : <Icon name={item.icon} color={selected ? "#f07786" : c.muted} />}
+                <Text style={[s.muted, { fontSize: 11, color: selected || isBook ? c.text : c.muted }]}>{item.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : (
         <View
           style={{
             flexDirection: "row",

@@ -9,6 +9,8 @@ const TIME_STEP = 3;
 const DETAILS_STEP = 4;
 const params = new URLSearchParams(location.search);
 const requestedShop = params.get("location");
+const requestedBarber = params.get("barber");
+const requestedServices = new Set(params.getAll("service"));
 const accountView = params.get("signin") === "1";
 const accountKey = "hairflix-web-customer";
 let bookingChallenge, account, accountChallenge;
@@ -505,6 +507,12 @@ try {
   if (!accountView && shops.some((item) => item.id === requestedShop)) {
     chooseShop(requestedShop);
     step = 1;
+    const menu = servicesAtShop().filter((item) => item.barberId === requestedBarber);
+    if (menu.length) {
+      barberId = requestedBarber;
+      selectedServices = menu.filter((item) => requestedServices.has(item.id)).slice(0, 10);
+      step = 2;
+    }
   }
   render();
 } catch {
