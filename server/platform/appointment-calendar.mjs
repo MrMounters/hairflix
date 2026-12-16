@@ -32,6 +32,14 @@ export function appointmentCalendar(receipt, now) {
     googleUrl: "https://calendar.google.com/calendar/render?" + new URLSearchParams({
       action: "TEMPLATE", text: title, dates, details: description, location: address,
     }),
+    outlookUrl: "https://outlook.live.com/calendar/0/deeplink/compose?" + new URLSearchParams({
+      rru: "addevent",
+      subject: title,
+      startdt: new Date(beginning).toISOString(),
+      enddt: new Date(ending).toISOString(),
+      body: description,
+      location: address,
+    }),
     file: [
       "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Hairflix//Appointments//EN", "BEGIN:VEVENT",
       "UID:" + receipt.id + "@hairflixbarbershop.com",

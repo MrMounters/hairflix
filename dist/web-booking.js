@@ -58,14 +58,14 @@ function selection() {
 }
 function chooseShop(id) {
   shop = shops.find((item) => item.id === id);
-  barberId = servicesAtShop()[0]?.barberId;
+  barberId = servicesAtShop()[0]?.barberId || catalog.locations.find((item) => item.id === id)?.barberProfiles?.[0]?.id;
   selectedServices = [];
   date = undefined;
   start = undefined;
 }
 function button(label, type, value, selected, detail = "", photo = "") {
   return `<button class="booking-choice" type="button" data-action="${type}" data-value="${escapeHtml(value)}"${selected === undefined ? "" : ` aria-pressed="${selected}"`}>
-    ${photo ? `<img class="choice-photo" src="${escapeHtml(photo)}" alt="" width="104" height="104">` : ""}
+    ${photo ? `<img class="choice-photo" src="${escapeHtml(photo)}" alt="" width="104" height="104">` : type === "barber" ? `<span class="choice-initials" aria-hidden="true">${escapeHtml(label.split(/\s+/).map((part) => part[0]).slice(0, 2).join(""))}</span>` : ""}
     <div><strong>${escapeHtml(label)}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</div>
   </button>`;
 }
@@ -84,15 +84,17 @@ function shopStep() {
 function serviceStep() {
   const services = servicesAtShop();
   const barbers = new Map(services.map((item) => [item.barberId, item]));
-  const listed = catalog.locations.find((item) => item.id === shop.id)?.barbers || [];
-  const bookable = new Set(services.map(({ barber }) => barber));
-  const callToBook = listed.filter((name) => !bookable.has(name));
-  const team = callToBook.length ? `<h3 class="service-heading">${barbers.size ? "Call to book with" : "Meet the barbers"}</h3>
-    <ul class="saved-visits" aria-label="Barbers available by phone">${callToBook.map((name) => `<li>${escapeHtml(name)}</li>`).join("")}</ul>` : "";
-  if (!barbers.size) return `${team}<p>Call <a href="tel:${shop.tel}">${shop.phone}</a> to book an appointment.</p>${actions("")}`;
-  return `<div class="booking-choices barber-choices" role="group" aria-label="Barbers">${Array.from(barbers, ([id, item]) =>
+  for (const { id, name } of catalog.locations.find((location) => location.id === shop.id)?.barberProfiles || []) {
+    if (!barbers.has(id)) barbers.set(id, { barber: name });
+  }
+  const picker = `<div class="booking-choices barber-choices" role="group" aria-label="Barbers">${Array.from(barbers, ([id, item]) =>
     button(item.barber, "barber", id, id === barberId, "", item.barberPhoto),
-  ).join("")}</div>
+  ).join("")}</div>`;
+  if (!services.some((item) => item.barberId === barberId)) {
+    const name = barbers.get(barberId)?.barber;
+    return `${picker}<p>Call <a href="tel:${shop.tel}">${shop.phone}</a> to book ${name ? "with " + escapeHtml(name) : "an appointment"}.</p>${actions("")}`;
+  }
+  return `${picker}
   <h3 class="service-heading">Services</h3>
   <p class="booking-meta">Select one or more services for this visit.</p>
   <div class="booking-choices service-choices" role="group" aria-label="Services">${services.filter((item) => item.barberId === barberId).map((item) =>
@@ -101,7 +103,7 @@ function serviceStep() {
   ).join("")}</div>
   ${selectedServices.length ? `<p class="selection-total"><span>${selectedServices.length} ${selectedServices.length === 1 ? "service" : "services"} · ${selection().minutes} min</span>
     <strong>${usd.format(selection().totalCents / 100)}</strong></p>` : ""}
-  ${actions("Continue", selectedServices.length > 0)}${team}`;
+  ${actions("Continue", selectedServices.length > 0)}`;
 }
 function timeStep() {
   return `<label class="booking-field" for="booking-date">Date
@@ -121,7 +123,7 @@ function recap(item, barberPhoto) {
     <p class="recap-when"><strong>${dateLabel(item.date)} at ${timeLabel(item.start)}</strong>
       <span>Arizona time · ${item.minutes} min</span>
       <span class="recap-barber">${barberPhoto
-        ? `<img src="${escapeHtml(barberPhoto)}" alt="" width="32" height="32">` : ""}With ${escapeHtml(item.barber)}</span>
+        ? `<img src="${escapeHtml(barberPhoto)}" alt="" width="20" height="20">` : ""}With ${escapeHtml(item.barber)}</span>
     </p>
     <ul class="recap-services" aria-label="Booked services">${items.map((service) =>
       `<li><span>${escapeHtml(service.name)}</span><span>${service.minutes} min</span></li>`,
@@ -144,13 +146,20 @@ function confirmation() {
     <h2 tabindex="-1">${receipt.pilot ? "Test booking saved." : "You’re booked."}</h2>
   </div>
   ${recap(receipt, receipt.barberPhoto || selectedServices[0]?.barberPhoto)}
-  <details class="booking-calendar-options">
-    <summary class="button">Add to calendar</summary>
-    <div class="booking-calendar-links">
-      <a href="${escapeHtml(receipt.calendarUrl)}">Apple Calendar / .ics file</a>
-      <a href="${escapeHtml(receipt.googleCalendarUrl)}">Google Calendar</a>
+  <div class="calendar-actions">
+    <h3 id="calendar-actions-label">Add to calendar</h3>
+    <div class="calendar-options" role="group" aria-labelledby="calendar-actions-label">
+      ${[
+        ["apple", "Apple", "Apple Calendar", receipt.calendarUrl],
+        ["google", "Google", "Google Calendar", receipt.googleCalendarUrl],
+        ["outlook", "Outlook", "Outlook Calendar", receipt.outlookCalendarUrl],
+      ].map(([icon, label, accessibleLabel, href]) =>
+        `<a href="${escapeHtml(href)}" aria-label="${accessibleLabel}">
+          <img src="/assets/calendar/${icon}.svg" alt="" width="17" height="17">${label}
+        </a>`,
+      ).join("")}
     </div>
-  </details>
+  </div>
   <p class="confirmation-contact booking-meta">Need to make a change? Call <a href="tel:${shop.tel}">${shop.phone}</a>.</p>`;
 }
 const smsNotice = "Hairflix will text you a one-time code. Message and data rates may apply.";
@@ -249,8 +258,8 @@ function render(focusHeading = false) {
       <div class="booking-aside-copy"><h2>${shopName}</h2>
       <p>${shop.address}<br>${shop.postal}</p>
       ${receipt ? `<div class="booking-directions" aria-label="Get directions">
-        <a href="${escapeHtml(directions(shop))}">Google Maps directions</a>
-        <a href="${escapeHtml(appleDirections)}">Apple Maps directions</a>
+        <a href="${escapeHtml(directions(shop))}" aria-label="Google Maps directions"><span><img src="/assets/calendar/google-maps.svg" alt="" width="15" height="15"></span>Google Maps</a>
+        <a href="${escapeHtml(appleDirections)}" aria-label="Apple Maps directions"><span><img src="/assets/calendar/apple.svg" alt="" width="15" height="15"></span>Apple Maps</a>
       </div>` : `<a href="tel:${shop.tel}">${shop.phone}</a>`}</div>`;
   }
   if (focusHeading) panel.querySelector("h2").focus();

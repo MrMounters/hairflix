@@ -551,6 +551,7 @@ export function createPlatformApp(env = {}, deps = {}) {
       smsRequired: sms.required,
       locations: LOCATIONS.map((location) => ({
         ...location,
+        barberProfiles: rows(records, "users").filter((user) => user.active && user.role === "barber" && user.locations.includes(location.id)).map(({ id, name }) => ({ id, name })),
         barbers: rows(records, "users")
           .filter((user) => user.active && user.role === "barber" && user.locations.includes(location.id))
           .map(({ name }) => name),
@@ -615,10 +616,12 @@ export function createPlatformApp(env = {}, deps = {}) {
   }
   const validBookingKey = (value) => typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value);
   function bookingReceipt(receipt, requestId) {
+    const calendar = appointmentCalendar(receipt, clock());
     return {
       ...receipt,
       calendarUrl: "/api/platform/public-booking/calendar?booking=" + encodeURIComponent(requestId),
-      googleCalendarUrl: appointmentCalendar(receipt, clock()).googleUrl,
+      googleCalendarUrl: calendar.googleUrl,
+      outlookCalendarUrl: calendar.outlookUrl,
     };
   }
   function savePublicBooking(records, body, ip) {

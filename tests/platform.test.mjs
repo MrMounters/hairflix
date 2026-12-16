@@ -847,6 +847,11 @@ test("web booking reserves the combined service duration and rejects a mixed bar
   assert.ok(calendar.body.includes("SUMMARY:Hairflix with Dan") || calendar.body.includes("SUMMARY:Test Hairflix with Dan"));
   assert.ok(!calendar.body.includes(booking.email));
   assert.equal(new URL(result.googleCalendarUrl).searchParams.get("dates"), "20261125T170000Z/20261125T173500Z");
+  const outlook = new URL(result.outlookCalendarUrl);
+  assert.equal(outlook.hostname, "outlook.live.com");
+  assert.equal(outlook.searchParams.get("rru"), "addevent");
+  assert.equal(outlook.searchParams.get("startdt"), "2026-11-25T17:00:00.000Z");
+  assert.equal(outlook.searchParams.get("enddt"), "2026-11-25T17:35:00.000Z");
   const unknown = await f.req("public-booking/calendar?booking=" + result.id);
   assert.equal(unknown.status, 404);
 
