@@ -4,7 +4,7 @@ import {
 } from "react-native";
 import { usePlatform, type RecordData } from "./client";
 import { Button, Card, ClientAvatar, Field, Icon, Title, c, fonts, s } from "./ui";
-import { Photo, clockTime, dollars } from "./flows";
+import { Photo, appointmentDate, appointmentTime, clockTime, dollars } from "./flows";
 
 type IconName = React.ComponentProps<typeof Icon>["name"];
 
@@ -23,25 +23,11 @@ export type CustomerBarber = {
 type Open = (page: string, params?: RecordData) => void;
 type Book = (locationId?: string, barberId?: string, serviceIds?: string[]) => void;
 
-const dayFormat = new Intl.DateTimeFormat("en-US", {
-  timeZone: "UTC", weekday: "short", month: "short", day: "numeric",
-});
-const timeFormat = new Intl.DateTimeFormat("en-US", {
-  timeZone: "UTC", hour: "numeric", minute: "2-digit",
-});
 const asset = (path: string) => (Platform.OS === "web" ? "" : "https://www.hairflixbarbershop.com") + path;
 const serviceNames = (visit: RecordData) => visit.services.map((service: RecordData) => service.name).join(" + ");
 
 function portraitLabel(visit: RecordData) {
   return visit.barberName || "Hairflix barber";
-}
-
-function dateLabel(visit: RecordData) {
-  return dayFormat.format(new Date(visit.date + "T12:00:00Z"));
-}
-
-function timeLabel(visit: RecordData) {
-  return timeFormat.format(new Date(visit.date + "T" + clockTime(visit.start) + ":00Z"));
 }
 
 function upcoming(visit: RecordData) {
@@ -157,7 +143,7 @@ function AppointmentCard({ visit, open }: { visit: RecordData; open: Open }) {
       onPress={() => open("visit", { id: visit.id })}>
       <Card style={styles.panel}>
         <View style={[s.row, s.between, styles.visitTop]}>
-          <Text style={[s.text, styles.visitDate]}>{dateLabel(visit)} · {timeLabel(visit)}</Text>
+          <Text style={[s.text, styles.visitDate]}>{appointmentDate(visit.date)} · {appointmentTime(visit.start)}</Text>
           <Text style={[styles.status, visit.status === "booked" && styles.confirmed]}>{visitStatus(visit)}</Text>
         </View>
         <Text style={styles.serviceTitle}>{serviceNames(visit)}</Text>

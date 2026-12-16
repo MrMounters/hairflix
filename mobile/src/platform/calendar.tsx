@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { RecordData, usePlatform } from "./client";
-import { clockTime, dateNow, Picker } from "./flows";
+import { appointmentTime, dateNow, Picker } from "./flows";
 import { Button, Chip, Field, Icon, Title, c, fonts, s } from "./ui";
 
 const hourHeight = 68;
@@ -346,7 +346,7 @@ export function StaffCalendar({
             <View style={styles.heading} />
             {ruler.map((hour) => (
               <Text key={hour} style={[styles.hour, { height: hourHeight }]}>
-                {clockTime(hour * 60)}
+                {appointmentTime(hour * 60)}
               </Text>
             ))}
           </View>
@@ -400,7 +400,7 @@ export function StaffCalendar({
                       <Pressable
                         key={entry.id}
                         accessibilityRole="button"
-                        accessibilityLabel={`${title}, ${barber.name}, ${clockTime(entry.start)}`}
+                        accessibilityLabel={`${title}, ${barber.name}, ${appointmentTime(entry.start)}`}
                         onPress={() =>
                           blocked ? blockDetails(entry) : appointment(entry)
                         }
@@ -419,7 +419,7 @@ export function StaffCalendar({
                         </Text>
                         {end - start >= 30 && (
                           <Text numberOfLines={1} style={styles.eventMeta}>
-                            {clockTime(start)}–{clockTime(end)}
+                            {appointmentTime(start)}–{appointmentTime(end)}
                           </Text>
                         )}
                       </Pressable>
@@ -462,7 +462,7 @@ export function StaffCalendar({
                   <Text style={styles.agendaTime}>
                     {blocked && entry.start === 0 && entry.end === 1440
                       ? "All day"
-                      : clockTime(entry.start)}
+                      : appointmentTime(entry.start)}
                   </Text>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.barberName}>{title}</Text>
@@ -500,7 +500,7 @@ export function BlockDetails({ id, done }: { id: string; done: () => void }) {
       <Title title={block.reason} sub={barber?.name} />
       <Text style={s.text}>
         {dateLabel.format(asDate(block.date))} ·{" "}
-        {full ? "All day" : `${clockTime(block.start)}–${clockTime(block.end)}`}
+        {full ? "All day" : `${appointmentTime(block.start)}–${appointmentTime(block.end)}`}
       </Text>
       <Button
         label="Remove block"

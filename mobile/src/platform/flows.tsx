@@ -48,6 +48,16 @@ export const clockTime = (n: number) =>
   String(Math.floor(n / 60)).padStart(2, "0") +
   ":" +
   String(n % 60).padStart(2, "0");
+const appointmentDateFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC", weekday: "short", month: "short", day: "numeric",
+});
+const appointmentTimeFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC", hour: "numeric", minute: "2-digit", hour12: true,
+});
+export const appointmentDate = (date: string) => appointmentDateFormat.format(new Date(date + "T12:00:00Z"));
+export const appointmentTime = (minutes: number) => appointmentTimeFormat.format(minutes * 60000);
+export const appointmentWhen = (date: string, minutes: number) =>
+  appointmentDate(date) + " · " + appointmentTime(minutes);
 export const parseTime = (t: string) => {
   const [h, m] = t.split(":").map(Number);
   if (!/^\d{2}:\d{2}$/.test(t) || h > 23 || m > 59)
@@ -725,17 +735,14 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
   const startAt = Date.parse(`${v.date}T${clockTime(v.start)}:00-07:00`);
   const deadline = startAt - v.policy.cancellationHours * 3600000;
   const hours = Math.max(0, Math.floor((deadline - Date.now()) / 3600000));
-  const visitWhen = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric",
-    hour: "numeric", minute: "2-digit",
-  }).format(new Date(startAt));
+  const visitWhen = appointmentWhen(v.date, v.start);
   const canReschedule = staff || (v.policy.allowReschedule && Date.now() <= startAt - v.policy.rescheduleHours * 3600000);
   return (
     <>
       <Title
         title={staff ? v.client : v.services.map((service: RecordData) => service.name).join(" + ")}
         sub={staff
-          ? `${v.date} · ${clockTime(v.start)} · ${v.status.replaceAll("_", " ")}`
+          ? `${visitWhen} · ${v.status.replaceAll("_", " ")}`
           : [visitWhen, v.barberName && "With " + v.barberName, locations.find((location) => location.id === v.locationId)?.name].filter(Boolean).join(" · ")}
       />
       {v.status === "cancelled" && (

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { type RecordData, usePlatform } from "./client";
-import { clockTime, dateNow, dollars } from "./flows";
+import { appointmentDate, appointmentTime, dateNow, dollars } from "./flows";
 import { Button, Card, Chip, ClientAvatar, Icon, Line, Title, c, fonts, s } from "./ui";
 
 type Open = (kind: string, params?: RecordData) => void;
@@ -93,7 +93,7 @@ function VisitRow({ visit, barber, location, entry, onPress }: {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={visit.client + ", " + statusFor(visit)} onPress={onPress}
       style={styles.visit}>
-      <Text style={[s.muted, styles.visitTime]}>{clockTime(visit.start)}</Text>
+      <Text style={[s.muted, styles.visitTime]}>{appointmentTime(visit.start)}</Text>
       <ClientAvatar name={visit.client} size={32} />
       <View style={styles.fill}>
         <Text style={styles.rowTitle}>{visit.client}</Text>
@@ -359,7 +359,7 @@ export function OwnerFeedback({ location, open }: { location: string; open: Open
       <Card style={styles.panel}>
         {feedback.length ? feedback.map((visit) => (
           <OwnerRow key={visit.id} icon="star-outline" title={visit.client}
-            detail={visit.customerFeedback.rating + " / 5 · " + (visit.customerFeedback.note || visit.date)}
+            detail={visit.customerFeedback.rating + " / 5 · " + (visit.customerFeedback.note || appointmentDate(visit.date))}
             onPress={() => open("visit", { id: visit.id, backTo: "client-feedback" })} />
         )) : <Text style={s.muted}>No private feedback for this shop yet.</Text>}
       </Card>

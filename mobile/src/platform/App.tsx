@@ -42,7 +42,7 @@ import {
   useSubmit,
   dollars,
   dateNow,
-  clockTime,
+  appointmentWhen,
 } from "./flows";
 import { Team, Customers, Reports, Growth } from "./admin";
 import { StaffCalendar, BlockDetails } from "./calendar";
@@ -425,12 +425,12 @@ function AppContent() {
     <Pressable
       key={v.id}
       accessibilityRole="button"
-      accessibilityLabel={`Appointment ${v.client} ${v.date} ${clockTime(v.start)}`}
+      accessibilityLabel={`Appointment ${v.client} ${appointmentWhen(v.date, v.start)}`}
       onPress={() => navigate("visit", { id: v.id })}
     >
       <Card>
         <Text style={s.caption}>
-          {v.date} · {clockTime(v.start)} ·{" "}
+          {appointmentWhen(v.date, v.start)} ·{" "}
           {locations.find((l) => l.id === v.locationId)?.name}
         </Text>
         <Text style={s.h2}>{v.client}</Text>
@@ -582,7 +582,7 @@ function AppContent() {
                     onPress={() => navigate("visit", { id: m.appointment.id })}
                   >
                     <Text style={[s.link, { paddingBottom: 0 }]}>
-                      {m.appointment.date} · {clockTime(m.appointment.start)} ·{" "}
+                      {appointmentWhen(m.appointment.date, m.appointment.start)} ·{" "}
                       {m.appointment.status.replaceAll("_", " ")} →
                     </Text>
                   </Pressable>
@@ -627,7 +627,7 @@ function AppContent() {
             .map((v: RecordData) => (
               <Button
                 key={v.id}
-                label={`Reschedule ${v.date} · ${clockTime(v.start)}`}
+                label={`Reschedule ${appointmentWhen(v.date, v.start)}`}
                 secondary
                 onPress={() => navigate("visit", { id: v.id })}
               />
