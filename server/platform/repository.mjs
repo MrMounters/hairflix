@@ -114,12 +114,16 @@ export class RedisPlatformRepository {
     );
   }
 }
-export async function platformRepository(env) {
+export function redisCredentials(env) {
   if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN)
-    return new RedisPlatformRepository(
-      env.UPSTASH_REDIS_REST_URL,
-      env.UPSTASH_REDIS_REST_TOKEN,
-    );
+    return [env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN];
+  if (env.KV_REST_API_URL && env.KV_REST_API_TOKEN)
+    return [env.KV_REST_API_URL, env.KV_REST_API_TOKEN];
+  return null;
+}
+export async function platformRepository(env) {
+  const credentials = redisCredentials(env);
+  if (credentials) return new RedisPlatformRepository(...credentials);
   if (env.APP_DATABASE_FILE)
     return SqlitePlatformRepository.open(env.APP_DATABASE_FILE);
   return null;

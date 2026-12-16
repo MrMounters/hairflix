@@ -6,7 +6,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { passwordHash, verifyPassword } from "../connect.mjs";
-import { platformRepository } from "./repository.mjs";
+import { platformRepository, redisCredentials } from "./repository.mjs";
 import {
   DEFAULTS,
   LOCATIONS,
@@ -80,7 +80,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     !!(
       deps.repository ||
       env.APP_DATABASE_FILE ||
-      (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN)
+      redisCredentials(env)
     );
   const response = (status, value, extra = {}) => ({
     status,
