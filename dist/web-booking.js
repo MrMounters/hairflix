@@ -172,6 +172,10 @@ const smsStart = (phone, purpose) =>
 const smsCheck = (challengeId, code, purpose) =>
   api("", { challengeId, code, purpose }, { path: "auth/sms/check" });
 
+function startStep() {
+  panel.querySelector("h2").focus({ preventScroll: true });
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
 function renderAccount(focus = false) {
   if (account) {
     const { visits } = account.state;
@@ -202,7 +206,7 @@ function renderAccount(focus = false) {
         </div>
       </form>`;
   }
-  if (focus) panel.querySelector("h2").focus();
+  if (focus) startStep();
 }
 function detailsStep() {
   if (catalog.smsRequired && !catalog.smsVerification) {
@@ -242,7 +246,8 @@ function render(focusHeading = false) {
   if (receipt) {
     panel.innerHTML = confirmation();
   } else {
-    panel.innerHTML = `<h2 tabindex="-1">${labels[step]}</h2><p role="alert" id="booking-error">${escapeHtml(issue)}</p>
+    const heading = step === 1 && !servicesAtShop().length ? "Choose a barber" : labels[step];
+    panel.innerHTML = `<h2 tabindex="-1">${heading}</h2><p role="alert" id="booking-error">${escapeHtml(issue)}</p>
       ${[shopStep, serviceStep, timeStep, detailsStep][step]()}`;
   }
   aside.hidden = !shop;
@@ -262,7 +267,7 @@ function render(focusHeading = false) {
         <a href="${escapeHtml(appleDirections)}" aria-label="Apple Maps directions"><span><img src="/assets/calendar/apple.svg" alt="" width="15" height="15"></span>Apple Maps</a>
       </div>` : `<a href="tel:${shop.tel}">${shop.phone}</a>`}</div>`;
   }
-  if (focusHeading) panel.querySelector("h2").focus();
+  if (focusHeading) startStep();
 }
 async function loadTimes(focus = false) {
   const index = ++slotRequest;
@@ -289,8 +294,10 @@ async function loadTimes(focus = false) {
     if (index === slotRequest) {
       loading = false;
       if (step === 2) {
-        render(focus);
-        if (!focus) panel.querySelector("#booking-date").focus();
+        const restoreHeading = document.activeElement === panel.querySelector("h2");
+        render();
+        if (restoreHeading) panel.querySelector("h2").focus({ preventScroll: true });
+        else if (!focus) panel.querySelector("#booking-date").focus({ preventScroll: true });
       }
     }
   }
@@ -352,7 +359,7 @@ panel.addEventListener("click", async (event) => {
   render();
   [...panel.querySelectorAll("[data-action]")].find((item) =>
     item.dataset.action === action && item.dataset.value === value,
-  )?.focus();
+  )?.focus({ preventScroll: true });
 });
 panel.addEventListener("change", (event) => {
   if (event.target.id === "booking-date") {
