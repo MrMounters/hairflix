@@ -141,7 +141,7 @@ export function SettingsEditor({
     <>
       <Title
         title={groupNames[group]}
-        sub={`Applies to: ${scope.replace("/", " · ")} · ${saved ? "Saved override" : "Inherited defaults"}`}
+        sub={group === "notifications" ? undefined : `Applies to: ${scope.replace("/", " · ")} · ${saved ? "Saved override" : "Inherited defaults"}`}
       />
       {group === "booking" && (
         <Card>
