@@ -61,7 +61,9 @@
 }
 .booking-choice strong, .booking-choice span { display: block; }
 .booking-choice span { font-size: .875rem; color: #534b45; margin-top: .15rem; }
-.booking-choice:hover { border-color: #6f373d; background: #f8ebea; }
+@media (hover: hover) and (pointer: fine) {
+  .booking-choice:hover { border-color: #84776c; }
+}
 .booking-choice[aria-pressed="true"] { border-color: #8c2431; background: #f2dce0; }
 .time-choices .booking-choice { text-align: center; font-variant-numeric: tabular-nums; }
 .booking-field { display: grid; gap: .4rem; margin: .85rem 0; max-width: 30rem; }
