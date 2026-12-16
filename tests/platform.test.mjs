@@ -33,13 +33,13 @@ async function fixture(t, extra = {}, runtime = {}) {
     });
   app = build();
   let n = 0;
-  const req = async (path, body, token, raw = false) => {
+  const req = async (path, body, token, raw = false, headers = {}) => {
     const url = new URL("https://example.com/api/platform/" + path);
     const r = await app({
       path: url.pathname,
       query: Object.fromEntries(url.searchParams),
       method: body ? "POST" : "GET",
-      headers: token ? { authorization: "Bearer " + token } : {},
+      headers: { ...headers, ...(token ? { authorization: "Bearer " + token } : {}) },
       ip: "test",
       body: body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0),
     });
@@ -920,16 +920,27 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
   assert.equal((await verify(challenge, "booking")).verified, true);
   assert.equal((await f.req("public-booking", { ...appointment, challengeId: challenge.challengeId, phone: ownerPhone })).status, 403);
   const handoff = "5fa69bda-1472-4bef-902c-19c2edd45d36";
-  const booked = await f.req("public-booking", {
-    ...appointment, challengeId: challenge.challengeId, accountHandoff: handoff,
-  });
-  assert.equal(booked.status, 200);
+  const browser = { origin: "https://example.com" };
+  const bookingResponse = await f.req("public-booking", {
+    ...appointment, challengeId: challenge.challengeId, accountHandoff: handoff, rememberBrowser: true,
+  }, undefined, true, browser);
+  const booked = JSON.parse(bookingResponse.body);
+  assert.equal(bookingResponse.status, 200);
+  assert.match(bookingResponse.headers["Set-Cookie"], /^hairflix_customer=[\w-]{43}; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
+  browser.cookie = bookingResponse.headers["Set-Cookie"].split(";")[0];
+  assert.equal((await f.req("public-booking", undefined, undefined, false, browser)).rememberedMobile, customerPhone);
+  assert.equal((await f.req("public-booking")).rememberedMobile, undefined);
+  const replay = await f.req("public-booking", { ...appointment, rememberBrowser: true }, undefined, true, { origin: browser.origin });
+  assert.equal(replay.headers["Set-Cookie"], undefined);
+  assert.equal(JSON.parse(replay.body).id, booked.id);
   assert.equal(booked.accountReady, true);
   assert.equal((await f.req("auth/booking-account", { handoff: appointment.requestId })).status, 401);
   const newAccount = await f.req("auth/booking-account", { handoff });
   assert.equal(newAccount.user.role, "customer");
   assert.equal((await f.req("auth/booking-account", { handoff })).status, 401);
   assert.equal((await f.req("state", null, newAccount.token)).state.visits[0].id, booked.id);
+  assert.equal((await f.req("state", null, undefined, false, browser)).user.id, newAccount.user.id);
+  assert.equal((await f.req("state", null, browser.cookie.split("=")[1])).status, 401);
   assert.equal((await f.req("public-booking", appointment)).id, booked.id);
   assert.equal((await f.req("public-booking", { ...appointment, start: 690,
     requestId: "b4d725c9-2ed3-46fb-b4d3-45f86976ceb9", challengeId: challenge.challengeId })).status, 403);
@@ -950,6 +961,32 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
   assert.equal(signedInOwner.user.id, f.owner.user.id);
   assert.equal(signedInOwner.user.role, "owner");
   assert.equal(sent, 4);
+
+  const repeat = { ...appointment, start: 690, requestId: "b4d725c9-2ed3-46fb-b4d3-45f86976ceb9" };
+  assert.equal((await f.req("public-booking", { ...repeat, phone: ownerPhone }, undefined, false, browser)).status, 403);
+  assert.equal((await f.req("public-booking", repeat, undefined, false, { cookie: browser.cookie })).status, 403);
+  f.restart();
+  const repeatResponse = await f.req("public-booking", { ...repeat, phone: "(480) 555-0101" }, undefined, true, browser);
+  assert.equal(repeatResponse.status, 200);
+  assert.equal(repeatResponse.headers["Set-Cookie"], undefined);
+  assert.equal((await f.req("state", null, undefined, false, browser)).state.visits.length, 2);
+  assert.equal(sent, 4);
+
+  const nextChallenge = await begin(customerPhone, "customer");
+  const browserLogin = await f.req("auth/sms/check", {
+    challengeId: nextChallenge.challengeId, code: "654321", purpose: "customer", browserSession: true,
+  }, undefined, true, { origin: browser.origin });
+  assert.equal(browserLogin.status, 200);
+  assert.equal(JSON.parse(browserLogin.body).token, undefined);
+  const otherBrowser = { ...browser, cookie: browserLogin.headers["Set-Cookie"].split(";")[0] };
+  const logout = await f.req("auth/logout", {}, undefined, true, otherBrowser);
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers["Set-Cookie"], /Max-Age=0/);
+  assert.equal((await f.req("state", null, undefined, false, otherBrowser)).status, 401);
+  time = now + 30 * 86400000 - 1;
+  assert.equal((await f.req("state", null, undefined, false, browser)).status, 200);
+  time++;
+  assert.equal((await f.req("state", null, undefined, false, browser)).status, 401);
 });
 
 test("incomplete Twilio setup leaves public booking available", async (t) => {

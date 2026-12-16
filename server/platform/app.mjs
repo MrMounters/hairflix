@@ -27,6 +27,8 @@ import {
   overlap,
 } from "./settings.mjs";
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
+const CUSTOMER_COOKIE = "hairflix_customer";
+const CUSTOMER_SESSION_SECONDS = 30 * 24 * 60 * 60;
 const equal = (a, b) =>
   timingSafeEqual(Buffer.from(sha(a)), Buffer.from(sha(b)));
 const sanitizeUser = (u) => ({
@@ -164,6 +166,36 @@ export function createPlatformApp(env = {}, deps = {}) {
     const session = { id: sha(token), userId: user.id, expiresAt: clock() + 7 * 86400000 };
     records[key("sessions", session.id)] = session;
     return { token, user: sanitizeUser(user), expiresAt: session.expiresAt };
+  }
+  function customerCookie(token, maxAge = CUSTOMER_SESSION_SECONDS) {
+    const secure = env.VERCEL === "1" || env.PUBLIC_ORIGIN?.startsWith("https:");
+    return `${CUSTOMER_COOKIE}=${token}; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
+  }
+  function customerCookieToken(req) {
+    const value = String(req.headers?.cookie || "").split(";")
+      .map((part) => part.trim()).find((part) => part.startsWith(CUSTOMER_COOKIE + "="))
+      ?.slice(CUSTOMER_COOKIE.length + 1);
+    return /^[A-Za-z0-9_-]{43}$/.test(value || "") ? value : undefined;
+  }
+  function rememberedCustomer(records, token) {
+    if (!token) return undefined;
+    const session = records[key("sessions", sha(token))];
+    if (!session?.verifiedPhone || session.expiresAt <= clock()) return undefined;
+    const user = records[key("users", session.userId)];
+    if (user?.active && user.role === "customer" &&
+      records[smsCustomerKey(session.verifiedPhone)]?.userId === user.id) return { session, user };
+  }
+  function rememberCustomer(records, user, verifiedPhone, previousToken) {
+    for (const session of rows(records, "sessions")) {
+      if (session.verifiedPhone && session.expiresAt <= clock()) delete records[key("sessions", session.id)];
+    }
+    if (previousToken && rememberedCustomer(records, previousToken)) {
+      delete records[key("sessions", sha(previousToken))];
+    }
+    const token = randomBytes(32).toString("base64url");
+    const session = { id: sha(token), userId: user.id, verifiedPhone, expiresAt: clock() + CUSTOMER_SESSION_SECONDS * 1000 };
+    records[key("sessions", session.id)] = session;
+    return { cookie: customerCookie(token), data: { user: sanitizeUser(user), expiresAt: session.expiresAt } };
   }
   function capabilities() {
     return {
@@ -542,12 +574,13 @@ export function createPlatformApp(env = {}, deps = {}) {
       return draft;
     });
   }
-  function publicCatalog(records) {
+  function publicCatalog(records, rememberedMobile) {
     return {
       today: dayNow(clock()),
       pilot: env.APP_MODE === "pilot",
       smsVerification: sms.enabled,
       smsRequired: sms.required,
+      ...(rememberedMobile ? { rememberedMobile } : {}),
       locations: LOCATIONS.map((location) => ({
         ...location,
         barberProfiles: rows(records, "users").filter((user) => user.active && user.role === "barber" && user.locations.includes(location.id)).map(({ id, name }) => ({ id, name })),
@@ -623,7 +656,7 @@ export function createPlatformApp(env = {}, deps = {}) {
       outlookCalendarUrl: calendar.outlookUrl,
     };
   }
-  function savePublicBooking(records, body, ip) {
+  function savePublicBooking(records, body, ip, browserToken, rememberBrowser) {
     const { requestId, locationId, barberId, serviceId, serviceIds, date, start, totalCents } = body;
     check(validBookingKey(requestId), "Reload the form and try again.");
     const name = safeText(body.name, 80);
@@ -642,7 +675,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     if (records[operation]) {
       check(records[operation].digest === digest,
         "Start a new booking for a different appointment.", 409);
-      return bookingReceipt(records[operation].receipt, requestId);
+      return { receipt: bookingReceipt(records[operation].receipt, requestId) };
     }
     const throttle = key("web-rate", sha(ip || "unknown"));
     const limit = records[throttle];
@@ -652,13 +685,17 @@ export function createPlatformApp(env = {}, deps = {}) {
     const { taxBps } = resolveSettings(records, "money", locationId, barberId);
     check(totalCents === appointmentPrice(services, taxBps).totalCents,
       "The price changed. Review the service before booking.", 409);
-    let customerId;
+    let customerId, verifiedPhone, cookie;
+    const remembered = rememberedCustomer(records, browserToken);
     if (sms.required) {
       check(sms.enabled, "Text verification is temporarily unavailable.", 503);
-      const verifiedPhone = smsPhone(phone);
+      verifiedPhone = smsPhone(phone);
       check(verifiedPhone, "Enter a valid mobile number.");
-      const verified = sms.take(records, body.challengeId, "booking", undefined, verifiedPhone);
-      customerId = verifiedCustomer(records, verified.phone, { name, email }).id;
+      const alreadyVerified = remembered?.session.verifiedPhone === verifiedPhone;
+      if (!alreadyVerified) sms.take(records, body.challengeId, "booking", undefined, verifiedPhone);
+      const user = verifiedCustomer(records, verifiedPhone, { name, email });
+      customerId = user.id;
+      if (!alreadyVerified && rememberBrowser) cookie = rememberCustomer(records, user, verifiedPhone, browserToken).cookie;
     } else {
       customerId = id();
       records[key("customers", customerId)] = {
@@ -674,7 +711,7 @@ export function createPlatformApp(env = {}, deps = {}) {
         if (recordKey.startsWith("booking-handoffs:") && value.expiresAt <= clock()) delete records[recordKey];
       }
       const handoffKey = key("booking-handoffs", sha(body.accountHandoff));
-      records[handoffKey] ||= { userId: customerId, expiresAt: clock() + 20 * 60000 };
+      records[handoffKey] ||= { userId: customerId, verifiedPhone, expiresAt: clock() + 20 * 60000 };
     }
     const receipt = {
       id: visit.id,
@@ -693,7 +730,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     records[operation] = { digest, receipt };
     records[throttle] = limit?.until > clock()
       ? { ...limit, count: limit.count + 1 } : { until: clock() + 600000, count: 1 };
-    return bookingReceipt(receipt, requestId);
+    return { receipt: bookingReceipt(receipt, requestId), cookie };
   }
   function thread(r, customerId, barberId) {
     let t = rows(r, "threads").find(
@@ -881,16 +918,23 @@ export function createPlatformApp(env = {}, deps = {}) {
     return [];
   }
   async function authenticate(req) {
-    const token = String(req.headers?.authorization || "").replace(
+    const bearer = String(req.headers?.authorization || "").replace(
       /^Bearer /,
       "",
     );
+    const token = bearer || customerCookieToken(req);
     check(token && token.length < 200, "Sign in to Hairflix.", 401);
-    const r = await (await repo()).read(),
-      session = r.records[key("sessions", sha(token))],
-      u = session && r.records[key("users", session.userId)];
+    const { records } = await (await repo()).read();
+    if (!bearer) {
+      check(req.method === "GET" || req.headers?.origin, "This web origin is not authorized.", 403);
+      const remembered = rememberedCustomer(records, token);
+      check(remembered, "Session expired. Sign in again.", 401);
+      return { user: remembered.user, token, browserSession: true };
+    }
+    const session = records[key("sessions", sha(token))],
+      u = session && records[key("users", session.userId)];
     check(
-      session?.expiresAt > clock() && u?.active,
+      session?.expiresAt > clock() && !session.verifiedPhone && u?.active,
       "Session expired. Sign in again.",
       401,
     );
@@ -2287,7 +2331,9 @@ export function createPlatformApp(env = {}, deps = {}) {
       if (req.path === "/api/platform/public-booking" && req.method === "GET") {
         const records = await bookingRecords();
         const query = req.query || {};
-        return response(200, query.date ? publicTimes(records, query) : publicCatalog(records), cors);
+        const remembered = !query.date && rememberedCustomer(records, customerCookieToken(req));
+        return response(200, query.date ? publicTimes(records, query) :
+          publicCatalog(records, remembered?.session.verifiedPhone), cors);
       }
       check(ready(), "App storage is not configured.", 503);
       if (req.path === "/api/platform/public-booking/calendar" && req.method === "GET") {
@@ -2326,8 +2372,9 @@ export function createPlatformApp(env = {}, deps = {}) {
       }
       if (req.path === "/api/platform/public-booking" && req.method === "POST") {
         check(body && typeof body === "object" && !Array.isArray(body), "Enter valid booking details.");
-        const receipt = await transaction((records) => savePublicBooking(records, body, req.ip));
-        return response(200, receipt, cors);
+        const { receipt, cookie } = await transaction((records) =>
+          savePublicBooking(records, body, req.ip, origin && customerCookieToken(req), origin && body.rememberBrowser === true));
+        return response(200, receipt, cookie ? { ...cors, "Set-Cookie": cookie } : cors);
       }
       if (req.path === "/api/platform/auth/booking-account" && req.method === "POST") {
         check(validBookingKey(body?.handoff), "Sign in with your mobile number.", 401);
@@ -2338,9 +2385,20 @@ export function createPlatformApp(env = {}, deps = {}) {
           check(handoff?.expiresAt > clock() && user?.active && user.role === "customer",
             "This link has expired. Sign in with your mobile number.", 401);
           delete records[handoffKey];
-          return loginSession(records, user);
+          if (origin && body.browserSession === true) {
+            const phone = handoff.verifiedPhone || smsPhone(user.phone);
+            check(phone && records[smsCustomerKey(phone)]?.userId === user.id,
+              "Sign in with your mobile number.", 401);
+            const browserToken = customerCookieToken(req);
+            const remembered = rememberedCustomer(records, browserToken);
+            if (remembered?.session.verifiedPhone === phone) {
+              return { data: { user: sanitizeUser(user), expiresAt: remembered.session.expiresAt } };
+            }
+            return rememberCustomer(records, user, phone, browserToken);
+          }
+          return { data: loginSession(records, user) };
         });
-        return response(200, result, cors);
+        return response(200, result.data, result.cookie ? { ...cors, "Set-Cookie": result.cookie } : cors);
       }
       if (req.method === "POST" && ["/api/platform/auth/sms/start", "/api/platform/auth/sms/check"].includes(req.path)) {
         check(body && typeof body === "object" && !Array.isArray(body), "Enter your verification details.");
@@ -2353,7 +2411,12 @@ export function createPlatformApp(env = {}, deps = {}) {
         if (purpose === "booking") return response(200, { verified: true, challengeId }, cors);
         const outcome = await transaction((r) => {
           const verified = sms.take(r, challengeId, purpose, actor);
-          if (purpose === "customer") return loginSession(r, verifiedCustomer(r, verified.phone));
+          if (purpose === "customer") {
+            const user = verifiedCustomer(r, verified.phone);
+            return origin && body.browserSession === true
+              ? rememberCustomer(r, user, verified.phone, customerCookieToken(req))
+              : { data: loginSession(r, user) };
+          }
           check(verified.phone === sms.ownerPhone, "Owner text sign-in is unavailable.", 403);
           if (linking) {
             const owner = r[key("users", actor.id)];
@@ -2362,14 +2425,14 @@ export function createPlatformApp(env = {}, deps = {}) {
             check(!previous || previous.userId === owner.id, "This owner number is already linked.", 409);
             r[key("sms-owner", "verified")] = { userId: owner.id, phone: verified.phone };
             owner.phone = verified.phone;
-            return { verified: true };
+            return { data: { verified: true } };
           }
           const binding = r[key("sms-owner", "verified")];
           const owner = binding?.phone === verified.phone && r[key("users", binding.userId)];
           check(owner?.active && owner.role === "owner", "Owner text sign-in is unavailable.", 403);
-          return loginSession(r, owner);
+          return { data: loginSession(r, owner) };
         });
-        return response(200, outcome, cors);
+        return response(200, outcome.data, outcome.cookie ? { ...cors, "Set-Cookie": outcome.cookie } : cors);
       }
       if (req.path === "/api/platform/auth/session" && req.method === "POST") {
         const ip = sha(req.ip || "unknown");
@@ -2547,7 +2610,7 @@ export function createPlatformApp(env = {}, deps = {}) {
           cors,
         );
       }
-      const { user: u, token } = await authenticate(req);
+      const { user: u, token, browserSession } = await authenticate(req);
       if (req.path === "/api/platform/delivery" && req.method === "POST") {
         requireOwner(u);
         await scheduleRetention();
@@ -2565,7 +2628,8 @@ export function createPlatformApp(env = {}, deps = {}) {
               device.active = false;
           return true;
         });
-        return response(200, { signedOut: true }, cors);
+        return response(200, { signedOut: true }, browserSession
+          ? { ...cors, "Set-Cookie": customerCookie("", 0) } : cors);
       }
       if (req.path === "/api/platform/state" && req.method === "GET") {
         const { records: r, revision } = await (await repo()).read();
@@ -2670,7 +2734,8 @@ export function createPlatformApp(env = {}, deps = {}) {
           r[operation] = { digest, result: value, at: clock() };
           return value;
         });
-        return response(200, { result }, cors);
+        return response(200, { result }, browserSession && body.type === "account.delete"
+          ? { ...cors, "Set-Cookie": customerCookie("", 0) } : cors);
       }
       return response(404, { error: "App endpoint not found." }, cors);
     } catch (e) {

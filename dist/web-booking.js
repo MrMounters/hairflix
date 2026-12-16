@@ -199,7 +199,15 @@ const smsCodeField = `<label class="booking-field">Text code
 const smsStart = (phone, purpose) =>
   api("", { phone, purpose, consent: true }, { path: "auth/sms/start" });
 const smsCheck = (challengeId, code, purpose) =>
-  api("", { challengeId, code, purpose }, { path: "auth/sms/check" });
+  api("", { challengeId, code, purpose, browserSession: purpose === "customer" }, { path: "auth/sms/check" });
+
+function usesRememberedMobile() {
+  if (!catalog.rememberedMobile || !/^[+\d(). -]+$/.test(contact.phone)) return false;
+  const digits = contact.phone.replace(/\D/g, "");
+  if (contact.phone.trim().startsWith("+")) return "+" + digits === catalog.rememberedMobile;
+  if (digits.length === 10) return "+1" + digits === catalog.rememberedMobile;
+  return /^1\d{10}$/.test(digits) && "+" + digits === catalog.rememberedMobile;
+}
 
 function startStep() {
   panel.querySelector("h2").focus({ preventScroll: true });
@@ -243,7 +251,7 @@ function detailsStep() {
   }
   const sms = catalog.smsVerification;
   const hasCode = sms && bookingChallenge && !bookingChallenge.verified;
-  const sendCode = sms && !bookingChallenge;
+  const sendCode = sms && !bookingChallenge && !usesRememberedMobile();
   const label = submitting ? "Working…" : sendCode ? "Text me a code"
     : hasCode ? "Verify & book" : "Confirm appointment";
   return `<form id="booking-form">
@@ -253,7 +261,7 @@ function detailsStep() {
     <label class="booking-field">Mobile number <input name="phone" type="tel" autocomplete="tel" required maxlength="30"
       value="${escapeHtml(contact.phone)}" ${bookingChallenge ? "readonly" : ""}></label>
     ${hasCode ? smsCodeField : ""}
-    ${sendCode ? `<p class="booking-meta">${smsNotice}</p>` : ""}
+    ${sms && !bookingChallenge ? `<p class="booking-meta" data-booking-sms ${sendCode ? "" : "hidden"}>${smsNotice}</p>` : ""}
     ${bookingChallenge && sms ? '<button class="booking-back" type="button" data-action="booking-reset">Change number or request a new code</button>' : ""}
     <p class="booking-meta">We use these details to manage your visit. <a href="/privacy.html">Privacy & booking</a></p>
     ${actions(label, !submitting)}
@@ -357,7 +365,7 @@ panel.addEventListener("click", async (event) => {
     accountChallenge = undefined;
     accountPhone = "";
     render(true);
-    if (token) await api("", {}, { path: "auth/logout", token }).catch(() => {});
+    await api("", {}, { path: "auth/logout", token }).catch(() => {});
     return;
   }
   if (action === "account-reset") {
@@ -418,6 +426,11 @@ panel.addEventListener("click", async (event) => {
 panel.addEventListener("input", (event) => {
   if (event.target.form?.id === "booking-form" && Object.hasOwn(contact, event.target.name)) {
     contact[event.target.name] = event.target.value;
+    const notice = panel.querySelector("[data-booking-sms]");
+    if (event.target.name === "phone" && notice && !submitting) {
+      notice.hidden = usesRememberedMobile();
+      panel.querySelector('button[type="submit"]').textContent = notice.hidden ? "Confirm appointment" : "Text me a code";
+    }
   }
 });
 panel.addEventListener("submit", async (event) => {
@@ -435,21 +448,22 @@ panel.addEventListener("submit", async (event) => {
   }
   render();
   let focusCode = false;
+  const remembered = !accountView && usesRememberedMobile();
   try {
     if (accountView) {
       if (!accountChallenge) {
         accountChallenge = await smsStart(accountPhone, "customer");
         focusCode = true;
       } else {
-        const signedIn = await smsCheck(accountChallenge.challengeId, fields.code, "customer");
-        account = await api("", undefined, { path: "state", token: signedIn.token });
-        sessionStorage.setItem(accountKey, signedIn.token);
+        await smsCheck(accountChallenge.challengeId, fields.code, "customer");
+        sessionStorage.removeItem(accountKey);
+        account = await api("", undefined, { path: "state" });
       }
-    } else if (catalog.smsVerification && !bookingChallenge) {
+    } else if (catalog.smsVerification && !bookingChallenge && !remembered) {
       bookingChallenge = await smsStart(contact.phone, "booking");
       focusCode = true;
     } else {
-      if (catalog.smsVerification && !bookingChallenge.verified) {
+      if (catalog.smsVerification && bookingChallenge && !bookingChallenge.verified) {
         await smsCheck(bookingChallenge.challengeId, fields.code, "booking");
         bookingChallenge.verified = true;
       }
@@ -460,11 +474,13 @@ panel.addEventListener("submit", async (event) => {
       const signature = JSON.stringify(details);
       if (request?.signature !== signature) request = { signature, id: crypto.randomUUID(), handoff: crypto.randomUUID() };
       receipt = await api("", {
-        ...details, requestId: request.id, challengeId: bookingChallenge?.challengeId, accountHandoff: request.handoff,
+        ...details, requestId: request.id, challengeId: bookingChallenge?.challengeId,
+        accountHandoff: request.handoff, rememberBrowser: true,
       });
     }
   } catch (error) {
     issue = error.message || "Couldn’t finish. Try again.";
+    if (remembered && error.status === 403) delete catalog.rememberedMobile;
   } finally {
     submitting = false;
     render(!!receipt || !!account);
@@ -474,16 +490,16 @@ panel.addEventListener("submit", async (event) => {
 });
 try {
   catalog = await api();
+  contact.phone = catalog.rememberedMobile || "";
   document.querySelector("#booking-account-link").hidden = accountView || !catalog.smsVerification;
   if (accountView) {
-    const token = sessionStorage.getItem(accountKey);
-    if (token) {
-      try {
-        account = await api("", undefined, { path: "state", token });
-      } catch (error) {
-        if (error.status === 401) sessionStorage.removeItem(accountKey);
-        else issue = error.message;
-      }
+    const token = catalog.rememberedMobile ? undefined : sessionStorage.getItem(accountKey);
+    try {
+      account = await api("", undefined, { path: "state", token });
+      if (!token) sessionStorage.removeItem(accountKey);
+    } catch (error) {
+      if (error.status === 401) sessionStorage.removeItem(accountKey);
+      else issue = error.message;
     }
   }
   if (!accountView && shops.some((item) => item.id === requestedShop)) {

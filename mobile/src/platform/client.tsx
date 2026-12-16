@@ -63,6 +63,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const token = useRef(""),
+    browserSession = useRef(false),
     pending = useRef<{ signature: string; id: string } | null>(null),
     mounted = useRef(true),
     locked = useRef(false);
@@ -73,6 +74,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       );
     const res = await fetch(BASE + "/api/platform/" + path, {
       method: body ? "POST" : "GET",
+      ...(Platform.OS === "web" ? { credentials: customerWeb ? "same-origin" : "omit" } : {}),
       headers: {
         "Content-Type": "application/json",
         ...(token.current ? { Authorization: "Bearer " + token.current } : {}),
@@ -84,18 +86,20 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     if (!res.ok) {
       if (res.status === 401) {
         token.current = "";
+        browserSession.current = false;
         await credentials.clear();
         setSnapshot(null);
       }
-      throw Error(json.error || "Could not complete this request.");
+      throw Object.assign(Error(json.error || "Could not complete this request."), { status: res.status });
     }
     return json;
   };
   const refresh = async () => {
-    if (!token.current) return;
+    if (!token.current && !browserSession.current) return;
     const session = token.current;
+    const cookie = browserSession.current;
     const state = await request("state");
-    if (mounted.current && session === token.current)
+    if (mounted.current && session === token.current && cookie === browserSession.current)
       setSnapshot((current) =>
         current?.user.id === state.user.id && current!.revision > state.revision
           ? current
@@ -107,16 +111,27 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     credentials
       .get()
       .then(async (v) => {
-        token.current = v || "";
         if (customerWeb) {
           const handoff = sessionStorage.getItem("hairflix.booking-account");
           if (handoff) {
             sessionStorage.removeItem("hairflix.booking-account");
-            const result = await request("auth/booking-account", { handoff });
-            await credentials.set(result.token);
-            token.current = result.token;
+            try {
+              await request("auth/booking-account", { handoff, browserSession: true });
+            } catch (e) {
+              if ((e as { status?: number }).status !== 401) throw e;
+            }
+          }
+          browserSession.current = true;
+          try {
+            await refresh();
+            await credentials.clear();
+            return;
+          } catch (e) {
+            if ((e as { status?: number }).status !== 401) throw e;
+            if (v) await credentials.set(v);
           }
         }
+        token.current = v || "";
         await refresh();
       })
       .catch((e) => setError(e.message))
@@ -152,9 +167,16 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const login = async (data: RecordData) =>
     run(async () => {
       const path = ["owner-login", "customer"].includes(data.purpose) ? "auth/sms/check" : "auth/session";
-      const result = await request(path, data);
-      await credentials.set(result.token);
-      token.current = result.token;
+      const useCookie = customerWeb && data.purpose === "customer";
+      const result = await request(path, useCookie ? { ...data, browserSession: true } : data);
+      if (useCookie) {
+        await credentials.clear();
+        token.current = "";
+        browserSession.current = true;
+      } else {
+        await credentials.set(result.token);
+        token.current = result.token;
+      }
       await refresh();
     });
   const logout = async () =>
@@ -162,6 +184,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       await request("auth/logout", {});
       await credentials.clear();
       token.current = "";
+      browserSession.current = false;
       setSnapshot(null);
     });
   const act = async (type: string, payload: RecordData = {}) =>
@@ -181,6 +204,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       if (type === "account.delete") {
         await credentials.clear();
         token.current = "";
+        browserSession.current = false;
         setSnapshot(null);
       } else await refresh();
       pending.current = null;

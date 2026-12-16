@@ -49,3 +49,19 @@
 .shop-team {
   margin-block: .25rem .75rem;
 }
+
+.footer-bottom .footer-login {
+  justify-self: start;
+  align-self: start;
+  justify-content: center;
+  padding: 0 14px;
+  border: 1px solid #615b53;
+  border-radius: 6px;
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.footer-bottom .footer-login:hover {
+  border-color: var(--light-note);
+  background: #ffffff0d;
+}
