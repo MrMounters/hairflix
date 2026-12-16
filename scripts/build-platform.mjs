@@ -30,5 +30,7 @@ mkdirSync(root + "dist/account", { recursive: true });
 const account = readFileSync(root + "dist/portal/index.html", "utf8")
   .replace("initial-scale=1, shrink-to-fit=no", "initial-scale=1, viewport-fit=cover")
   .replace("<title>Hairflix</title>", '<title>Hairflix Account</title><meta name="theme-color" content="#101113" />')
-  .replace('<style id="expo-reset">', '<style id="expo-reset">html, body { background-color: #101113; }');
+  .replace('<style id="expo-reset">', '<style id="expo-reset">html, body { background-color: #101113; }')
+  .replace('<div id="root">', '<div id="root" data-clarity-mask="true">')
+  .replace("</head>", '<script defer src="/clarity.js"></script></head>');
 writeFileSync(root + "dist/account/index.html", account);

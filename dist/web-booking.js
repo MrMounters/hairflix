@@ -191,13 +191,13 @@ function confirmation() {
     <h3 id="calendar-actions-label">Add to calendar</h3>
     <div class="calendar-options" role="group" aria-labelledby="calendar-actions-label">
       ${[
-        ["apple", "Apple", "Apple Calendar", receipt.calendarUrl],
-        ["google", "Google", "Google Calendar", receipt.googleCalendarUrl],
-        ["outlook", "Outlook", "Outlook Calendar", receipt.outlookCalendarUrl],
-      ].map(([icon, label, accessibleLabel, href]) =>
-        `<a href="${escapeHtml(href)}" aria-label="${accessibleLabel}">
+        ["apple", "Apple", "Apple Calendar"],
+        ["google", "Google", "Google Calendar"],
+        ["outlook", "Outlook", "Outlook Calendar"],
+      ].map(([icon, label, accessibleLabel]) =>
+        `<button type="button" data-action="calendar" data-value="${icon}" aria-label="${accessibleLabel}">
           <img src="/assets/calendar/${icon}.svg" alt="" width="17" height="17">${label}
-        </a>`,
+        </button>`,
       ).join("")}
     </div>
   </div>
@@ -284,6 +284,7 @@ function detailsStep() {
   </form>`;
 }
 function render(focusHeading = false) {
+  if (accountView || receipt || step === DETAILS_STEP) panel.setAttribute("data-clarity-mask", "true");
   if (accountView) {
     progress[0].parentElement.hidden = true;
     renderAccount(focusHeading);
@@ -304,6 +305,7 @@ function render(focusHeading = false) {
     panel.innerHTML = `<h2 tabindex="-1">${heading}</h2><p role="alert" id="booking-error">${escapeHtml(issue)}</p>
       ${[shopStep, barberStep, serviceStep, timeStep, detailsStep][step]()}`;
   }
+  if (!receipt && step !== DETAILS_STEP) panel.removeAttribute("data-clarity-mask");
   aside.hidden = !shop;
   if (shop) {
     const shopName = shop.id === "university" ? "University · Tempe" : shop.label;
@@ -363,6 +365,12 @@ panel.addEventListener("click", async (event) => {
   if (!control || submitting) return;
   const { action, value } = control.dataset;
   issue = "";
+  if (action === "calendar" && receipt) {
+    // Keep the appointment's calendar URLs out of analytics link events.
+    const url = { apple: receipt.calendarUrl, google: receipt.googleCalendarUrl, outlook: receipt.outlookCalendarUrl }[value];
+    if (url) window.location.assign(url);
+    return;
+  }
   if (action === "customer-app") {
     if (receipt?.accountReady && request?.handoff) {
       try {

@@ -329,22 +329,24 @@
   border-radius: .5rem;
   background: #faf7f0;
 }
-.calendar-options a {
+.calendar-options button {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: .35rem;
   min-height: 48px;
   padding: .45rem .25rem;
-  font-size: .82rem;
-  font-weight: 600;
-  text-decoration: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 600 .82rem var(--body);
+  cursor: pointer;
 }
-.calendar-options a + a { border-inline-start: 1px solid #d5ccc0; }
-.calendar-options a:first-child { border-radius: .45rem 0 0 .45rem; }
-.calendar-options a:last-child { border-radius: 0 .45rem .45rem 0; }
-.calendar-options a:hover { background: #efe9dd; }
-.calendar-options a:focus-visible { outline-offset: -3px; }
+.calendar-options button + button { border-inline-start: 1px solid #d5ccc0; }
+.calendar-options button:first-child { border-radius: .45rem 0 0 .45rem; }
+.calendar-options button:last-child { border-radius: 0 .45rem .45rem 0; }
+.calendar-options button:hover { background: #efe9dd; }
+.calendar-options button:focus-visible { outline-offset: -3px; }
 .calendar-options img, .booking-directions img {
   flex: 0 0 17px;
   width: 17px;

@@ -23,7 +23,7 @@ import {
   s,
   ClientAvatar,
 } from "./ui";
-import { usePlatform, RecordData } from "./client";
+import { customerWeb, usePlatform, RecordData } from "./client";
 export const serviceIcons: Record<
   string,
   React.ComponentProps<typeof Icon>["name"]
@@ -1098,7 +1098,7 @@ export function Photo({ media }: { media: RecordData }) {
   return data ? (
     <Image
       source={{ uri: data }}
-      accessibilityLabel={media.caption || "Haircut photo"}
+      accessibilityLabel={customerWeb ? "Haircut photo" : media.caption || "Haircut photo"}
       style={{ width: "100%", height: 280, borderRadius: 14, marginBottom: 12 }}
       resizeMode="contain"
     />

@@ -144,13 +144,17 @@ export function Badge({
 export function ClientAvatar({
   name,
   size = 40,
+  decorative = false,
 }: {
   name: string;
   size?: number;
+  decorative?: boolean;
 }) {
   return (
     <View
-      accessibilityLabel={name}
+      accessibilityLabel={decorative ? undefined : name}
+      accessibilityElementsHidden={decorative}
+      importantForAccessibility={decorative ? "no-hide-descendants" : "auto"}
       style={{
         width: size,
         height: size,

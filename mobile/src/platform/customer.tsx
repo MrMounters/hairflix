@@ -153,7 +153,7 @@ function AppointmentCard({ visit, open }: { visit: RecordData; open: Open }) {
   const barber = state.customerBarbers?.find((item: CustomerBarber) => item.id === visit.barberId) ||
     { name: portraitLabel(visit), photo: visit.barberPhoto };
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={serviceNames(visit) + ", " + dateLabel(visit) + " at " + timeLabel(visit)}
+    <Pressable accessibilityRole="button"
       onPress={() => open("visit", { id: visit.id })}>
       <Card style={styles.panel}>
         <View style={[s.row, s.between, styles.visitTop]}>
@@ -276,7 +276,7 @@ export function CustomerAccount({
       <Title title="Your account" />
       <Card style={styles.panel}>
         <Pressable onPress={() => open("account")} accessibilityRole="button" style={styles.menuRow}>
-          <ClientAvatar size={56} name={user.name} />
+          <ClientAvatar size={56} name={user.name} decorative />
           <View style={styles.fill}><Text style={styles.serviceTitle}>{user.name}</Text><Text style={s.muted}>Edit account details</Text></View>
           <Icon name="chevron-forward" size={17} color={c.muted} />
         </Pressable>
