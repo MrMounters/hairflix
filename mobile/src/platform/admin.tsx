@@ -489,10 +489,10 @@ export function Customers() {
     </>
   );
 }
-export function Reports() {
+export function Reports({ initialLocation = "all" }: { initialLocation?: string }) {
   const { snapshot } = usePlatform(),
     { state, user, locations } = snapshot!,
-    [loc, L] = useState("all"),
+    [loc, L] = useState(initialLocation),
     [from, F] = useState(dateNow().slice(0, 7) + "-01"),
     [through, T] = useState(dateNow()),
     { send, error, busy } = useSubmit(),

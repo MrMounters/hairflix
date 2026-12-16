@@ -46,6 +46,8 @@ import {
 } from "./flows";
 import { Team, Customers, Reports, Growth } from "./admin";
 import { StaffCalendar, BlockDetails } from "./calendar";
+import { OwnerAgreements, OwnerFeedback, OwnerManage, OwnerOverview, OwnerPayments, OwnerStoreSwitch } from "./owner";
+
 import {
   BarberPortrait, CustomerAccount, CustomerBarberProfile, CustomerFeedback, CustomerHome, CustomerMemories,
   CustomerRewards, CustomerShop, CustomerVisits, type CustomerBarber,
@@ -320,9 +322,9 @@ function AppContent() {
     [scope, S] = useState("organization"),
     [refreshing, R] = useState(false);
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const done = () => P(null);
+  const done = () => P(page?.backTo ? { kind: page.backTo } : null);
   useEffect(() => {
-    if (snapshot?.user.role === "customer") scroller.current?.scrollTo({ y: 0, animated: false });
+    if (snapshot?.user.role !== "barber") scroller.current?.scrollTo({ y: 0, animated: false });
   }, [snapshot?.user.role, tab, page, thread]);
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener(
@@ -375,6 +377,10 @@ function AppContent() {
   };
   const staff = user && user.role !== "customer",
     owner = user?.role === "owner";
+  const ownerLocation = loc || "all";
+  const ownerSection = page && ["agreements", "payments-ledger", "reports", "client-feedback",
+    "workspace-settings", "shop-booking-policy", "shop-loyalty", "settings", "services", "service", "customers", "growth"].includes(page.kind)
+    ? "settings" : tab;
   const customerBarbers: CustomerBarber[] = state.customerBarbers || [];
   const selectTab = (id: string) => {
     T(id);
@@ -470,6 +476,9 @@ function AppContent() {
   }
   function home() {
     if (!staff) return <CustomerHome open={navigate} book={bookCustomer} visits={() => selectTab("calendar")} />;
+    if (owner) return <OwnerOverview location={ownerLocation} date={date} setDate={D} open={navigate}
+      showCalendar={() => selectTab("calendar")} showTeam={() => selectTab("team")}
+      showMessages={() => selectTab("messages")} />;
     const attention = state.visits.filter(
       (v: RecordData) =>
         v.status === "needs_reassignment" ||
@@ -527,7 +536,8 @@ function AppContent() {
     return (
       <StaffCalendar
         date={date}
-        location={loc || (owner ? "scottsdale" : user.locations[0])}
+        location={owner ? ownerLocation : loc || user.locations[0]}
+        showLocationPicker={!owner}
         notice={notice}
         setDate={(day) => { D(day); setNotice(""); }}
         setLocation={(location) => { L(location); setNotice(""); }}
@@ -891,7 +901,7 @@ function AppContent() {
           secondary
           icon="log-out-outline"
           disabled={busy}
-          onPress={() => void logout().catch(() => {})}
+          onPress={() => void logout().then(() => selectTab("home")).catch(() => {})}
         />
       </>
     );
@@ -906,7 +916,9 @@ function AppContent() {
             ? messages()
             : tab === "notifications"
               ? notifications()
-              : settings();
+              : tab === "team" && owner
+                ? <Team onProfile={(id) => navigate("settings", { group: "profile", scope: "barber/" + id })} />
+                : owner ? <OwnerManage open={navigate} /> : settings();
     switch (page.kind) {
       case "booking":
         return (
@@ -971,7 +983,7 @@ function AppContent() {
       }
       case "settings":
         return (
-          <SettingsEditor group={page.group} scope={page.scope} done={done} />
+          <SettingsEditor group={page.group} scope={page.scope} locationId={page.locationId} done={done} />
         );
       case "account":
         return <AccountDetails />;
@@ -986,7 +998,20 @@ function AppContent() {
       case "customers":
         return <Customers />;
       case "reports":
-        return <Reports />;
+        return <Reports key={ownerLocation} initialLocation={owner ? ownerLocation : "all"} />;
+      case "agreements":
+        return owner ? <OwnerAgreements location={ownerLocation} open={navigate} /> : null;
+      case "payments-ledger":
+        return owner ? <OwnerPayments key={ownerLocation} location={ownerLocation} open={navigate} /> : null;
+      case "client-feedback":
+        return owner ? <OwnerFeedback location={ownerLocation} open={navigate} /> : null;
+      case "workspace-settings":
+        return owner ? settings() : null;
+      case "shop-booking-policy":
+      case "shop-loyalty":
+        return owner ? <SettingsEditor
+          group={page.kind === "shop-loyalty" ? "retention" : "booking"}
+          scope={ownerLocation === "all" ? "organization" : "location/" + ownerLocation} done={done} /> : null;
       case "growth":
         return <Growth />;
       case "service":
@@ -1249,25 +1274,37 @@ function AppContent() {
         style={[
           s.row,
           s.between,
-          { padding: 18, borderBottomColor: c.line, borderBottomWidth: 1 },
+          { padding: owner ? 12 : 18, borderBottomColor: c.line, borderBottomWidth: 1, ...(owner ? { zIndex: 1, gap: 4 } : {}) },
         ]}
       >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Hairflix home"
           onPress={() => selectTab("home")}
-          style={s.row}
+          style={[s.row, owner && { gap: 7 }]}
         >
           <Image
             source={require("../../assets/icon.png")}
-            style={{ width: 34, height: 34, borderRadius: 8 }}
+            style={{ width: owner ? 30 : 34, height: owner ? 30 : 34, borderRadius: 8 }}
             accessibilityLabel="Hairflix logo"
           />
-          <Text style={[s.h2, { marginBottom: 0, letterSpacing: 2 }]}>
-            HAIRFLIX
-          </Text>
+          <View>
+            <Text style={[s.h2, { marginBottom: 0, letterSpacing: owner ? 1 : 2, fontSize: owner ? 16 : 21 }]}>
+              HAIRFLIX
+            </Text>
+            {owner && <Text style={[s.muted, { fontSize: 10 }]}>{user.platformAdmin ? "Administrator" : "Owner HQ"}</Text>}
+          </View>
         </Pressable>
-        {!staff ? (
+        {owner ? (
+          <View style={[s.row, { gap: 1 }]}>
+            <OwnerStoreSwitch value={ownerLocation} onChange={(value) => { L(value); setNotice(""); }} />
+            <Pressable accessibilityRole="button" accessibilityLabel={notificationCount ? `Updates, ${notificationCount} unread` : "Updates"}
+              onPress={() => selectTab("notifications")}
+              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+              <Icon name="notifications-outline" color={tab === "notifications" || notificationCount ? "#f07786" : c.text} />
+            </Pressable>
+          </View>
+        ) : !staff ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={notificationCount ? `Updates, ${notificationCount} unread` : "Updates"}
@@ -1279,11 +1316,7 @@ function AppContent() {
           </Pressable>
         ) : (
           <Text style={s.muted}>
-            {user.role === "owner"
-              ? user.platformAdmin ? "Platform administrator" : "Owner HQ"
-              : user.role === "barber"
-                ? "Barber Pro"
-                : "Customer"}
+            Barber Pro
           </Text>
         )}
       </View>
@@ -1297,7 +1330,7 @@ function AppContent() {
           contentContainerStyle={{
             padding: staff ? 20 : 16,
             paddingBottom: 35,
-            maxWidth: 780,
+            maxWidth: owner ? 1120 : 780,
             width: "100%",
             alignSelf: "center",
           }}
@@ -1318,14 +1351,15 @@ function AppContent() {
         >
           {snapshot ? (
             <>
-              {page && (
-                <Button
-                  label="Back"
-                  secondary
-                  icon="arrow-back"
-                  onPress={done}
-                />
-              )}
+              {page && (owner ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={done}
+                  style={[s.row, { alignSelf: "flex-start", minHeight: 44, paddingRight: 12, marginBottom: 4 }]}>
+                  <Icon name="arrow-back" size={18} color="#f07786" />
+                  <Text style={[s.text, { color: "#f07786" }]}>Back</Text>
+                </Pressable>
+              ) : (
+                <Button label="Back" secondary icon="arrow-back" onPress={done} />
+              ))}
               <View
                 key={
                   page
@@ -1337,7 +1371,7 @@ function AppContent() {
                       })
                     : tab
                 }
-                style={{ marginTop: staff ? 14 : 0 }}
+                style={{ marginTop: staff && !owner ? 14 : 0 }}
               >
                 {content()}
               </View>
@@ -1384,9 +1418,16 @@ function AppContent() {
             borderTopWidth: 1,
             borderTopColor: c.line,
             backgroundColor: c.panel,
+            ...(owner ? { backgroundColor: "#18191c", borderTopLeftRadius: 22, borderTopRightRadius: 22 } : {}),
           }}
         >
-          {[
+          {(owner ? [
+            { id: "home", label: "Overview", icon: "home-outline" },
+            { id: "calendar", label: "Calendar", icon: "calendar-outline" },
+            { id: "team", label: "Team", icon: "people-outline" },
+            { id: "messages", label: "Messages", icon: "chatbubbles-outline" },
+            { id: "settings", label: "Manage", icon: "options-outline" },
+          ] : [
             { id: "home", label: "Home", icon: "home-outline" },
             { id: "calendar", label: "Calendar", icon: "calendar-outline" },
             { id: "messages", label: "Messages", icon: "chatbubbles-outline" },
@@ -1398,31 +1439,32 @@ function AppContent() {
               icon: "notifications-outline",
             },
             { id: "settings", label: "Settings", icon: "options-outline" },
-          ].map((n) => (
+          ]).map((n) => (
             <Pressable
               key={n.id}
               accessibilityRole="button"
               accessibilityLabel={n.label}
-              accessibilityState={{ selected: tab === n.id }}
+              accessibilityState={{ selected: (owner ? ownerSection : tab) === n.id }}
               onPress={() => {
                 T(n.id);
                 P(null);
                 client.clearError();
               }}
-              style={{ alignItems: "center", padding: 5, gap: 5 }}
+              style={{ alignItems: "center", padding: 5, gap: 5, ...(owner ? { flex: 1, minHeight: 44 } : {}) }}
             >
               <Icon
                 name={n.icon as any}
-                color={tab === n.id ? c.red : c.muted}
+                color={(owner ? ownerSection : tab) === n.id ? "#f07786" : c.muted}
               />
               <Text
                 style={[
                   s.muted,
-                  { fontSize: 10, color: tab === n.id ? c.text : c.muted },
+                  { fontSize: 10, color: (owner ? ownerSection : tab) === n.id ? c.text : c.muted },
                 ]}
               >
                 {n.label}
               </Text>
+              {owner && <View style={{ width: 17, height: 2, borderRadius: 1, backgroundColor: ownerSection === n.id ? "#f07786" : "transparent" }} />}
             </Pressable>
           ))}
         </View>

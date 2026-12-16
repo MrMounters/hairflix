@@ -42,6 +42,7 @@ type CalendarProps = {
   location: string;
   setDate: (date: string) => void;
   setLocation: (location: string) => void;
+  showLocationPicker?: boolean;
   navigate: (kind: string, context?: RecordData) => void;
   notice: string;
 };
@@ -50,6 +51,7 @@ export function StaffCalendar({
   location,
   setDate,
   setLocation,
+  showLocationPicker = true,
   navigate,
   notice,
 }: CalendarProps) {
@@ -225,7 +227,7 @@ export function StaffCalendar({
           />
         </View>
       )}
-      {shops.length > 1 && (
+      {showLocationPicker && shops.length > 1 && (
         <Picker
           label="Location"
           items={[...shops, { id: "all", name: "All locations" }]}

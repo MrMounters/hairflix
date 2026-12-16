@@ -68,10 +68,12 @@ function minutes(t: string) {
 export function SettingsEditor({
   group,
   scope,
+  locationId,
   done,
 }: {
   group: string;
   scope: string;
+  locationId?: string;
   done: () => void;
 }) {
   const { snapshot, act, busy } = usePlatform(),
@@ -82,7 +84,7 @@ export function SettingsEditor({
   const inherited = Object.assign(
     {},
     snap.defaults[group],
-    ...["organization", ...(scope.startsWith("barber/") ? [] : [])].map(
+    ...["organization", ...(scope.startsWith("barber/") && locationId ? ["location/" + locationId] : [])].map(
       (x) =>
         snap.state.settings.find(
           (s: RecordData) => s.scope === x && s.group === group,
