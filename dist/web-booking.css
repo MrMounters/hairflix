@@ -130,11 +130,27 @@
 }
 .choice-photo[src$="/lara-scottsdale.png"] { object-position: 88% center; }
 
+.service-choices { grid-auto-rows: 1fr; }
 .service-choices .booking-choice {
   position: relative;
   display: grid;
-  gap: .4rem;
-  align-content: start;
+  grid-template-rows: 1.25rem 1fr;
+  gap: .45rem;
+}
+.service-choices .booking-choice > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: .45rem;
+}
+.service-choices .booking-choice strong {
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.service-choices .booking-choice span {
+  margin-top: 0;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
 }
 .service-choices .choice-service-icon {
   width: 1.25rem;
