@@ -115,51 +115,19 @@ function timeStep() {
   ).join("")}</div>` : ""}
   ${actions("Continue", start !== undefined && !loading)}`;
 }
-function recap(item) {
+function recap(item, barberPhoto) {
   const items = item.services || [{ name: item.service, minutes: item.minutes }];
   return `<div class="booking-recap">
     <p class="recap-when"><strong>${dateLabel(item.date)} at ${timeLabel(item.start)}</strong>
-      <span>Arizona time · ${item.minutes} min · With ${escapeHtml(item.barber)}</span>
+      <span>Arizona time · ${item.minutes} min</span>
+      <span class="recap-barber">${barberPhoto
+        ? `<img src="${escapeHtml(barberPhoto)}" alt="" width="32" height="32">` : ""}With ${escapeHtml(item.barber)}</span>
     </p>
     <ul class="recap-services" aria-label="Booked services">${items.map((service) =>
       `<li><span>${escapeHtml(service.name)}</span><span>${service.minutes} min</span></li>`,
     ).join("")}</ul>
     <p class="recap-total"><span>Pay at the shop</span><strong>${usd.format(item.totalCents / 100)}</strong></p>
   </div>`;
-}
-function calendarFile(item) {
-  const dateStamp = (stamp) => new Date(stamp).toISOString().replace(/[-:]|\.\d{3}/g, "");
-  const textValue = (value) => value.replace(/\\|\r\n|[\r\n;,]/g, (character) =>
-    character.includes("\r") || character.includes("\n") ? "\\n" : "\\" + character,
-  );
-  const encoder = new TextEncoder();
-  const foldLine = (line) => {
-    let bytes = 0, output = "";
-    for (const character of line) {
-      const size = encoder.encode(character).length;
-      if (bytes + size > 75) {
-        output += "\r\n ";
-        bytes = 1;
-      }
-      output += character;
-      bytes += size;
-    }
-    return output;
-  };
-  const beginning = Date.parse(item.date + "T00:00:00-07:00") + item.start * 60000;
-  const address = `${shop.name} · ${shop.label}, ${shop.address}, ${shop.postal}`;
-  const lines = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Hairflix//Appointments//EN", "BEGIN:VEVENT",
-    "UID:" + item.id + "@hairflixbarbershop.com",
-    "DTSTAMP:" + dateStamp(Date.now()),
-    "DTSTART:" + dateStamp(beginning),
-    "DTEND:" + dateStamp(beginning + item.minutes * 60000),
-    "SUMMARY:" + textValue((item.pilot ? "Test Hairflix" : "Hairflix") + " with " + item.barber),
-    "LOCATION:" + textValue(address),
-    "DESCRIPTION:" + textValue(`${item.service}\nFor changes, call ${shop.phone}.`),
-    "END:VEVENT", "END:VCALENDAR",
-  ];
-  return "data:text/calendar;charset=utf-8," + encodeURIComponent(lines.map(foldLine).join("\r\n") + "\r\n");
 }
 function confirmation() {
   const sparks = [
@@ -174,10 +142,15 @@ function confirmation() {
       ).join("")}
     </div>
     <h2 tabindex="-1">${receipt.pilot ? "Test booking saved." : "You’re booked."}</h2>
-    <p class="booking-meta">Confirmation <strong>${escapeHtml(receipt.id.slice(0, 8).toUpperCase())}</strong></p>
   </div>
-  ${recap(receipt)}
-  <div class="booking-actions"><a class="button" download="hairflix-appointment.ics" href="${calendarFile(receipt)}">Add to calendar</a></div>
+  ${recap(receipt, receipt.barberPhoto || selectedServices[0]?.barberPhoto)}
+  <details class="booking-calendar-options">
+    <summary class="button">Add to calendar</summary>
+    <div class="booking-calendar-links">
+      <a href="${escapeHtml(receipt.calendarUrl)}">Apple Calendar / .ics file</a>
+      <a href="${escapeHtml(receipt.googleCalendarUrl)}">Google Calendar</a>
+    </div>
+  </details>
   <p class="confirmation-contact booking-meta">Need to make a change? Call <a href="tel:${shop.tel}">${shop.phone}</a>.</p>`;
 }
 const smsNotice = "Hairflix will text you a one-time code. Message and data rates may apply.";
@@ -267,12 +240,18 @@ function render(focusHeading = false) {
   if (shop) {
     const shopName = shop.id === "university" ? "University · Tempe" : shop.label;
     const map = `${maps(shop)}&z=16&output=embed`;
+    const appleDirections = "https://maps.apple.com/?" + new URLSearchParams({
+      daddr: `${shop.address.replace(" · ", ", ")}, ${shop.postal}`, dirflg: "d",
+    });
     aside.innerHTML = `${receipt
       ? `<iframe class="booking-map" title="Google Map of Hairflix ${shopName}" src="${escapeHtml(map)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`
       : `<img src="/assets/${shop.photo}" alt="" width="800" height="500">`}
       <div class="booking-aside-copy"><h2>${shopName}</h2>
       <p>${shop.address}<br>${shop.postal}</p>
-      ${receipt ? `<a class="booking-directions" href="${escapeHtml(directions(shop))}">Get directions in Google Maps</a>` : `<a href="tel:${shop.tel}">${shop.phone}</a>`}</div>`;
+      ${receipt ? `<div class="booking-directions" aria-label="Get directions">
+        <a href="${escapeHtml(directions(shop))}">Google Maps directions</a>
+        <a href="${escapeHtml(appleDirections)}">Apple Maps directions</a>
+      </div>` : `<a href="tel:${shop.tel}">${shop.phone}</a>`}</div>`;
   }
   if (focusHeading) panel.querySelector("h2").focus();
 }

@@ -33,7 +33,7 @@ async function fixture(t, extra = {}, runtime = {}) {
     });
   app = build();
   let n = 0;
-  const req = async (path, body, token) => {
+  const req = async (path, body, token, raw = false) => {
     const url = new URL("https://example.com/api/platform/" + path);
     const r = await app({
       path: url.pathname,
@@ -43,7 +43,7 @@ async function fixture(t, extra = {}, runtime = {}) {
       ip: "test",
       body: body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0),
     });
-    return { status: r.status, ...JSON.parse(r.body) };
+    return raw ? r : { status: r.status, ...JSON.parse(r.body) };
   };
   const auth = async (email, mode = "register", more = {}) => {
     const r = await req("auth/session", {
@@ -838,6 +838,18 @@ test("web booking reserves the combined service duration and rejects a mixed bar
   const result = await f.req(path, booking);
   assert.equal(result.status, 200);
   assert.equal(result.minutes, 35);
+  assert.equal(result.barberPhoto, "/assets/dan-scottsdale.webp");
+  const calendar = await f.req(result.calendarUrl.replace("/api/platform/", ""), null, null, true);
+  assert.equal(calendar.status, 200);
+  assert.equal(calendar.headers["Content-Type"], "text/calendar; charset=utf-8");
+  assert.match(calendar.headers["Content-Disposition"], /hairflix-appointment\.ics/);
+  assert.match(calendar.body, /DTSTART:20261125T170000Z\r\nDTEND:20261125T173500Z/);
+  assert.ok(calendar.body.includes("SUMMARY:Hairflix with Dan") || calendar.body.includes("SUMMARY:Test Hairflix with Dan"));
+  assert.ok(!calendar.body.includes(booking.email));
+  assert.equal(new URL(result.googleCalendarUrl).searchParams.get("dates"), "20261125T170000Z/20261125T173500Z");
+  const unknown = await f.req("public-booking/calendar?booking=" + result.id);
+  assert.equal(unknown.status, 404);
+
   assert.deepEqual(result.services, [
     { name: "Regular haircut", minutes: 20 },
     { name: "Hot towel beard trim", minutes: 15 },

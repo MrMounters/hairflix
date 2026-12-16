@@ -1,3 +1,4 @@
+import { appointmentCalendar } from "./appointment-calendar.mjs";
 import { createSmsVerification, smsCustomerKey, smsPhone } from "./sms-verification.mjs";
 import { SCOTTSDALE_MENU_SETUP, scottsdaleBarberPhoto, seedScottsdaleBooking } from "./scottsdale-menu.mjs";
 import { deliverNotifications } from "./delivery.mjs";
@@ -612,10 +613,17 @@ export function createPlatformApp(env = {}, deps = {}) {
     }
     return { date, starts };
   }
+  const validBookingKey = (value) => typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value);
+  function bookingReceipt(receipt, requestId) {
+    return {
+      ...receipt,
+      calendarUrl: "/api/platform/public-booking/calendar?booking=" + encodeURIComponent(requestId),
+      googleCalendarUrl: appointmentCalendar(receipt, clock()).googleUrl,
+    };
+  }
   function savePublicBooking(records, body, ip) {
     const { requestId, locationId, barberId, serviceId, serviceIds, date, start, totalCents } = body;
-    check(typeof requestId === "string" && /^[0-9a-f-]{36}$/i.test(requestId),
-      "Reload the form and try again.");
+    check(validBookingKey(requestId), "Reload the form and try again.");
     const name = safeText(body.name, 80);
     const email = safeText(body.email, 150).toLowerCase();
     const phone = safeText(body.phone, 30);
@@ -632,7 +640,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     if (records[operation]) {
       check(records[operation].digest === digest,
         "Start a new booking for a different appointment.", 409);
-      return records[operation].receipt;
+      return bookingReceipt(records[operation].receipt, requestId);
     }
     const throttle = key("web-rate", sha(ip || "unknown"));
     const limit = records[throttle];
@@ -662,6 +670,7 @@ export function createPlatformApp(env = {}, deps = {}) {
       id: visit.id,
       locationId,
       barber: barber.name,
+      barberPhoto: scottsdaleBarberPhoto(barber, locationId),
       service: services.map((service) => service.name).join(", "),
       services: services.map(({ name, minutes }) => ({ name, minutes })),
       date: visit.date,
@@ -673,7 +682,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     records[operation] = { digest, receipt };
     records[throttle] = limit?.until > clock()
       ? { ...limit, count: limit.count + 1 } : { until: clock() + 600000, count: 1 };
-    return receipt;
+    return bookingReceipt(receipt, requestId);
   }
   function thread(r, customerId, barberId) {
     let t = rows(r, "threads").find(
@@ -2270,6 +2279,31 @@ export function createPlatformApp(env = {}, deps = {}) {
         return response(200, query.date ? publicTimes(records, query) : publicCatalog(records), cors);
       }
       check(ready(), "App storage is not configured.", 503);
+      if (req.path === "/api/platform/public-booking/calendar" && req.method === "GET") {
+        const booking = req.query?.booking;
+        check(validBookingKey(booking), "Calendar event not found.", 404);
+        const { records } = await (await repo()).read();
+        const receipt = records[key("web-booking", sha(booking))]?.receipt;
+        const visit = receipt && records[key("visits", receipt.id)];
+        check(visit && visit.status !== "cancelled", "Calendar event not found.", 404);
+        const barber = records[key("users", visit.barberId)];
+        const calendar = appointmentCalendar({
+          ...receipt, locationId: visit.locationId, barber: barber?.name || receipt.barber,
+          date: visit.date, start: visit.start, minutes: visit.duration,
+          service: visit.services.map((service) => service.name).join(", "),
+        }, visit.at);
+        return {
+          status: 200,
+          headers: {
+            ...cors,
+            "Content-Type": "text/calendar; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="hairflix-appointment.ics"',
+            "Cache-Control": "private, no-store",
+            "Referrer-Policy": "no-referrer",
+          },
+          body: calendar.file,
+        };
+      }
       let body = {};
       if (req.body?.length) {
         check(req.body.length <= 800000, "Request too large.", 413);
