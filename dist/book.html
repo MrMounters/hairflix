@@ -1,1 +1,41 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#171717"><title>Book an appointment · Hairflix Barbershop</title><link rel="stylesheet" href="styles.css?v=20261124-signature"><link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=20261124-signature"><link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=20261124-signature"><link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png?v=20261124-signature"></head><body><header class="header frame"><a class="brand" href="/"><img class="brand-lockup" src="/assets/hairflix-logo.svg?v=20261124-signature" alt="Hairflix Barbershop" width="496" height="132"></a><a href="/">Back to the shop</a></header><main class="frame" style="padding-block:64px;min-height:65vh"><h1>Your next cut<br>starts here.</h1><p style="margin:24px 0;max-width:45ch">Choose your shop, barber and appointment time with Hairflix’s Squire booking.</p><a class="button" href="https://getsquire.com/booking/brands/hairflix-barbershop" target="_blank" rel="noopener noreferrer">Book now →</a></main><footer class="footer frame"><div class="footer-bottom"><span>Hairflix Barbershop</span><a href="/welcome/?next=%2Flogin%2F">Log in</a></div></footer></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#171717">
+  <title>Book your cut | Hairflix Barbershop</title>
+  <link rel="stylesheet" href="/styles.css?v=hairflix-app">
+  <link rel="stylesheet" href="/web-booking.css">
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <script type="module" src="/web-booking.js"></script>
+</head>
+<body>
+  <header class="header frame">
+    <a class="brand" href="/"><img class="brand-lockup" src="/assets/hairflix-logo.svg" alt="Hairflix Barbershop" width="496" height="132"></a>
+    <a class="text-link light-link" href="/">Back to Hairflix</a>
+  </header>
+  <main class="frame booking-layout">
+    <div class="booking-content">
+      <h1>Book your cut.</h1>
+      <ol class="booking-progress" aria-label="Booking progress">
+        <li>Shop</li>
+        <li>Service</li>
+        <li>Time</li>
+        <li>Details</li>
+      </ol>
+      <p id="booking-mode" class="booking-mode" hidden>Test booking · for preview only</p>
+      <div class="booking-panel" id="booking-panel">
+        <p role="status">Loading booking options…</p>
+      </div>
+      <noscript><p>Enable JavaScript to book online. You can also call <a href="tel:+14805594539">Tempe</a> or <a href="tel:+16027851988">Scottsdale</a>.</p></noscript>
+    </div>
+    <aside class="booking-aside" aria-label="Your booking" id="booking-aside" hidden></aside>
+  </main>
+  <footer class="frame booking-footer">
+    <span>Hairflix Barbershop</span>
+    <a href="/privacy.html">Privacy & booking</a>
+  </footer>
+</body>
+</html>

@@ -677,3 +677,108 @@ test("owner contact imports support full reports, preserve history and suppressi
     "Imported note",
   );
 });
+
+test("Scottsdale roster, weekly booking and block flow preserve staff records and customer privacy", async (t) => {
+  const f = await fixture(t);
+  const ownerState = async () => (await f.req("state", null, f.owner.token)).state;
+  const customerState = async () => (await f.req("state", null, f.customer.token)).state;
+  const roster = (await ownerState()).users.filter((u) => u.rosterOnly);
+  assert.deepEqual(roster.map((u) => [u.name, u.locations]), [
+    ["Dan", ["scottsdale"]],
+    ["Lara", ["scottsdale"]],
+  ]);
+  const [dan] = roster;
+  assert.ok(!(await customerState()).barberProfiles.some((u) => u.id === dan.id));
+
+  const service = await f.act(f.owner, "service.save", {
+    barberId: dan.id, locationId: "scottsdale", name: "Haircut", minutes: 30, cents: 3500,
+  });
+  assert.equal(service.status, 200);
+  const book = {
+    barberId: dan.id, locationId: "scottsdale", customerId: f.customer.user.id,
+    date: "2026-11-25", start: 600, repeatCount: 2,
+    serviceIds: [service.result.id], appointmentNotes: "Private prep note", notifyCustomer: false,
+  };
+  const block = await f.act(f.owner, "block.save", {
+    barberId: dan.id, from: "2026-12-02", start: 600, end: 630, reason: "Training",
+  });
+  assert.equal(block.status, 200);
+  const rejected = await f.act(f.owner, "visit.book", book);
+  assert.equal(rejected.status, 409);
+  assert.match(rejected.error, /2026-12-02/);
+  assert.equal((await ownerState()).visits.length, 0);
+
+  const saved = await f.act(f.owner, "visit.book", { ...book, start: 660 }, "repeat-save-once");
+  const retry = await f.act(f.owner, "visit.book", { ...book, start: 660 }, "repeat-save-once");
+  assert.equal(saved.result.bookedCount, 2);
+  assert.equal(retry.result.id, saved.result.id);
+  const invite = await f.act(f.owner, "invite.create", {
+    email: "dan@example.com", role: "barber", barberId: dan.id,
+  });
+  const linked = await f.auth("dan@example.com", "register", { inviteCode: invite.result.code });
+  assert.equal(linked.user.id, dan.id);
+  assert.equal(linked.user.name, "Dan");
+
+  f.restart();
+  const danState = (await f.req("state", null, linked.token)).state;
+  assert.equal(danState.blocks.length, 1);
+  assert.deepEqual(danState.visits.map((v) => v.date).sort(), ["2026-11-25", "2026-12-02"]);
+  assert.ok(danState.visits.every((v) => v.appointmentNotes === "Private prep note"));
+  const customer = await customerState();
+  assert.equal(customer.visits.length, 2);
+  assert.ok(customer.visits.every((v) => !Object.hasOwn(v, "appointmentNotes")));
+  assert.ok(!customer.notifications.some((item) => item.type === "booking"));
+});
+
+test("public web bookings share the staff calendar without exposing contact data", async (t) => {
+  const f = await fixture(t);
+  const path = "public-booking";
+  const initial = await f.req(path);
+  assert.ok(initial.locations.every((location) => location.services.length === 0));
+  const ownerState = async () => (await f.req("state", null, f.owner.token)).state;
+  const defaults = (await f.req("state", null, f.owner.token)).defaults;
+  const dan = (await ownerState()).users.find((user) => user.name === "Dan");
+  const settings = await f.act(f.owner, "settings.save", {
+    group: "booking", scope: "location/scottsdale", revision: 0,
+    value: { ...defaults.booking, enabled: true },
+  });
+  assert.equal(settings.status, 200);
+  const menu = await f.act(f.owner, "service.save", {
+    barberId: dan.id, locationId: "scottsdale", name: "Haircut", minutes: 30, cents: 3500,
+  });
+  const serviceId = menu.result.id;
+  const catalog = await f.req(path);
+  const scottsdale = catalog.locations.find((location) => location.id === "scottsdale");
+  assert.deepEqual(scottsdale.services.find((service) => service.id === serviceId), {
+    id: serviceId, barberId: dan.id, barber: "Dan", name: "Haircut",
+    minutes: 30, totalCents: 3500, lastDate: "2027-02-22",
+  });
+  const booking = {
+    name: "Web Guest", email: "guest@example.com", phone: "480-555-0101",
+    barberId: dan.id, serviceId, locationId: "scottsdale", date: "2026-11-25",
+    start: 600, totalCents: 3500,
+    requestId: "58e5f45b-8745-4bb4-838e-151ae2cc8ea5",
+  };
+  const query = new URLSearchParams({ locationId: "scottsdale", barberId: dan.id, serviceId, date: booking.date });
+  const slots = () => f.req(path + "?" + query);
+  assert.ok((await slots()).starts.includes(600));
+  const raced = await Promise.all([
+    f.req(path, booking),
+    f.req(path, { ...booking, requestId: "7c19a3c2-1de4-4e51-9c18-d287389c46ad" }),
+  ]);
+  assert.deepEqual(raced.map((r) => r.status).sort(), [200, 409]);
+  const winner = raced.find((r) => r.status === 200);
+  assert.equal(winner.barber, "Dan");
+  assert.ok(!Object.hasOwn(winner, "email"));
+  assert.ok(!Object.hasOwn(winner, "phone"));
+  const key = raced[0].status === 200 ? booking.requestId : "7c19a3c2-1de4-4e51-9c18-d287389c46ad";
+  assert.equal((await f.req(path, { ...booking, requestId: key })).id, winner.id);
+  assert.ok(!(await slots()).starts.includes(600));
+  f.restart();
+  const state = await ownerState();
+  assert.equal(state.visits.length, 1);
+  assert.equal(state.visits[0].client, "Web Guest");
+  assert.equal(state.customers.filter((customer) => customer.email === booking.email).length, 1);
+  assert.equal(state.customers.find((customer) => customer.email === booking.email).marketingConsent, false);
+  assert.equal((await f.req("state")).status, 401);
+});

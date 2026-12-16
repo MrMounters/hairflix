@@ -1,6 +1,6 @@
 # Hairflix
 
-A custom mobile-first website and booking system for Hairflix Barbershop. Two verified locations in Tempe and Scottsdale, actual business/Google photographs, sourced reviews, shop-specific maps, a service menu, floating booking CTA and a new four-stage booking flow with a $5 deposit.
+A custom mobile-first website and booking system for Hairflix Barbershop. Two verified locations in Tempe and Scottsdale, actual business/Google photographs, sourced reviews, shop-specific maps, a service menu, floating booking CTA and a first-party browser booking flow. Customers choose a shop, barber, service and time, then pay at the shop.
 
 ## Development
 
@@ -10,6 +10,6 @@ The Vercel static output is `dist`; root `api/index.mjs` serves `/api/*`. Fronte
 
 ## Activation
 
-The new booking calendar and deposit checkout activate only after the shop's real availability/capacity, durable Redis storage and payment account/webhook are connected. No available slot, successful payment or confirmed appointment is fabricated in the published preview. Until activation, the site offers direct shop calls and the current booking provider.
+The public flow at `/book.html` uses the same calendar and database as the staff portal. Configure durable storage, approved staff services and hours, and enable online booking for the shop. See [Public web booking](docs/public-booking.md) for local pilot and live setup.
 
 See `server/README.md` for setup and API details. See `docs/design-audit.md` and `dist/assets/assets-sources.json` for verification and photograph/review sources.

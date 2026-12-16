@@ -144,10 +144,8 @@ export function SettingsEditor({
       {group === "booking" && (
         <Card>
           <Text style={s.muted}>
-            Squire remains the public booking system. Internal booking requires
-            a configured live cutover or an explicitly marked pilot. Prepayment
-            settings are saved, but online checkout stays unavailable until
-            payments are connected.
+            Allow booking to publish the shop’s active services on the Hairflix website.
+            Keep prepayment off to accept web bookings until online payments are connected.
           </Text>
         </Card>
       )}
@@ -161,6 +159,7 @@ export function SettingsEditor({
         </Card>
       )}
       {Object.entries(value).map(([k, v]) => {
+        const label = group === "booking" && k === "enabled" ? "Allow online booking" : pretty(k);
         if (
           group === "profile" &&
           snap.user.role !== "owner" &&
@@ -176,9 +175,11 @@ export function SettingsEditor({
         if (typeof v === "boolean")
           return (
             <View style={[s.line, { marginBottom: 12 }]} key={k}>
-              <Text style={[s.text, { flex: 1 }]}>{pretty(k)}</Text>
+              <Text style={[s.text, { flex: 1 }]}>
+                {label}
+              </Text>
               <Switch
-                accessibilityLabel={pretty(k)}
+                accessibilityLabel={label}
                 value={v}
                 onValueChange={(x) => set(k, x)}
                 trackColor={{ true: c.red }}

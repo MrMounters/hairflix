@@ -1,5 +1,9 @@
-# Public homepage and private app entry
+# Hairflix web booking
 
-The marketing homepage, its root assets, privacy page and booking entry are public even when SITE_ACCESS_ENABLED=true. The invitation gate remains on /login/, /app/, app assets and private APIs. The public footer's Log in link opens /welcome/?next=%2Flogin%2F, which returns authenticated visitors to workspace selection. No homepage redirect to the Good Chair invitation is needed.
+Homepage booking links open `/book.html` on Hairflix. Shop links include the location so customers can go straight to the service step. Customers choose a shop, barber, service and available time, then provide their contact details. The page shows a receipt after the database commits the appointment. Customers pay at the shop.
 
-All public booking CTAs use the user-supplied Hairflix Squire destination: https://getsquire.com/booking/brands/hairflix-barbershop. They open in a new tab with target="_blank", matching the source anchor supplied by the user. No iframe or custom modal intercepts the click. Shop tabs keep this same destination. Legacy /book.html uses the same direct link. No local appointments or payments are created by public booking links.
+The public flow uses `/api/platform/public-booking`. It lists only bookable services, barber names and open times. The server checks price, hours, blocks and booking conflicts again at save. Staff see the new appointment in the Hairflix calendar at `/portal/`. Guest contact details stay in the staff system without granting account access or marketing consent.
+
+For a local trial, use SQLite and `APP_MODE=pilot`. Appointments created in this mode are marked as test bookings. Configure the barber’s approved services and hours in the portal, then enable online booking in **Booking & cancellation** for that location. Keep prepayment off while online checkout is unavailable. Until the shop has bookable services, customers see the shop’s phone number.
+
+For live booking on Vercel, set the Redis credentials, allow the site’s web origin, enable `APP_LIVE_BOOKING=true` and use a non-pilot environment.

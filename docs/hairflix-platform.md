@@ -1,6 +1,6 @@
 # Hairflix shared app: implementation and rollout
 
-The native Expo app now uses `/api/platform/*` for authenticated shared data. The public marketing site and Squire links are unchanged. The older `dist/app` browser prototype is separate and still uses its original local preview storage; it has **not** been migrated to this API. The new native app is also exported to `/portal/` by `npm run build` for Vercel. The existing invitation gateway protects this browser route, followed by the app’s own sign-in. A link from the original workspace selector opens it; the footer gateway remains unchanged.
+The native Expo app now uses `/api/platform/*` for authenticated shared data. The public site opens the Hairflix booking web app at `/book.html`. It saves appointments to the same database as the staff calendar. The older `dist/app` browser prototype is separate and still uses its original local preview storage; it has **not** been migrated to this API. The new native app is also exported to `/portal/` by `npm run build` for Vercel. The existing invitation gateway protects the staff portal, followed by the app’s own sign-in. The site footer opens that portal.
 
 ## Implemented and persisted
 
@@ -10,7 +10,7 @@ The native Expo app now uses `/api/platform/*` for authenticated shared data. Th
 | Permissions | Server-enforced owner, assigned barber and customer permissions; location assignments; owner-controlled prices, contact visibility and working-hour edits |
 | Settings | Shop/location/barber scope; revision conflicts prevent silent overwrite; typed validation; audit history; business details, booking/cancellation windows, hours, chair terms, notifications and retention |
 | Catalog | Each barber’s services, icons, prices, durations, categories and archive state; booked service snapshots preserve existing prices |
-| Calendar | Two-location agenda; appointments and walk-ins; server interval conflict checks, buffers, hours and time off; manual date/time entry; vacation ranges and absence/reassignment workflows |
+| Calendar | Day grid and agenda by location; appointments and walk-ins; server interval conflict checks, buffers, hours and time off; manual date/time entry; vacation ranges and absence/reassignment workflows |
 | Conversations | Shared customer/barber and shop threads; per-user unread/read state; booking and rescheduling from the conversation; immutable appointment event cards |
 | Tickets | Start, edit services, request approval, customer tip and approval; explicit in-person approval recording for customers without accounts; cancellation, rescheduling and no-shows |
 | Cash and earnings | Explicit staff-confirmed cash receipt; idempotent payment recording; separate tax, tips and service split; tips stay with the performing barber; reports by date/location |
@@ -44,7 +44,7 @@ npm ci
 npm start
 ```
 
-Choose **Activate owner**, create the first owner account with the private activation code, then remove/rotate the activation secret. In Team & invitations, create barber invitations and share each code privately with its named recipient. Customers register without an invitation. Configure services, hours, booking policy and chair agreements. Do not put live customers into the pilot calendar.
+Choose **Activate owner**, create the first owner account with the private activation code, then remove/rotate the activation secret. In Team & invitations, create barber invitations and share each code privately with its named recipient. Customers register without an invitation. Dan and Lara have Scottsdale roster profiles. Choose their profiles in Team & invitations to attach verified staff email addresses without replacing their calendar records. Configure approved services, working hours, booking policy and chair agreements before scheduling with them. Use test contacts in the pilot calendar.
 
 ## Vercel/server storage
 
@@ -71,9 +71,9 @@ Retention reminders run when the worker runs, honor shop quiet hours, avoid dupl
 
 ## Booking and payment cutover
 
-`APP_MODE=pilot` permits explicitly marked internal test bookings. With neither pilot mode nor `APP_LIVE_BOOKING=true`, creation fails closed. `booking.enabled` also controls customer self-booking. Prepayment remains unavailable and fails before confirming a booking.
+`APP_MODE=pilot` permits explicitly marked internal test bookings. With neither pilot mode nor `APP_LIVE_BOOKING=true`, creation fails closed. `booking.enabled` controls services and times offered for customer self-booking on the web. Prepayment remains unavailable and fails before confirming a booking.
 
-Only set `APP_LIVE_BOOKING=true` after resolving the authoritative calendar and cutover with the shop. There is no Squire/Booksy synchronization, data scraping or verified partner API connection. An internal booking must not create a second competing live calendar.
+To launch Hairflix as the authoritative calendar, configure durable storage and publish the shop’s approved staff, prices and hours. Set `APP_LIVE_BOOKING=true` and use a non-pilot environment for real appointments.
 
 Card/Apple Pay/Google Pay/Cash App processing, refunds, deposit forfeiture, payout transfers, Wallet passes, Tap to Pay, memberships, gift cards, WhatsApp and Instagram integrations are **not implemented in this API**. Their availability indicators remain off. Saved method/deposit preferences do not collect money. Existing sandbox Connect/legacy booking APIs are separate; their payment events do not settle these new platform tickets.
 
@@ -85,13 +85,13 @@ This is a functional internal pilot, **not a claim of complete Squire/Booksy par
 
 1. Configure durable hosted storage, HTTPS origins, bootstrap the real owner and replace pilot accounts with real invitations.
 2. Add password recovery and email/phone verification. Existing registration does not prove ownership of those contact destinations. Add staff MFA before sensitive live financial permissions.
-3. Resolve Squire cutover or obtain supported API access; perform a reconciliation/import rehearsal and verify schedules, menus, tax and policies with the owner.
+3. Reconcile existing appointments and verify schedules, menus, tax and policies with the owner before opening the new calendar.
 4. Implement the chosen live payment provider and signed payment/refund events before enabling online prepayment or wallet payment methods.
 5. Finish external notification delivery callbacks, SMS opt-out synchronization, production scheduling and device delivery tests.
 6. Verify native photo permissions, push/deep links, keyboard behavior and accessibility on iPhone/iPad/Android. Browser checks and Metro exports do not replace hardware tests.
 7. Set the final Apple-owned bundle identifier (currently provisional `com.hairflix.preview`), link the owner’s EAS project and App Store Connect app, complete privacy/support disclosures and review accounts, then build and submit a signed iOS binary.
 
-Waitlist, recurring appointment series, drag-selection calendar interaction, inventory/retail checkout, bank reconciliation, chargeback/refund administration, membership billing, gift-card liabilities and advanced payroll are not shipped. The shipped calendar uses an agenda and validated date/time forms. The former local preview modules remain for reference/tests but are no longer the native app entry point.
+Waitlist, editing or cancelling multiple appointments as a series, drag-selection calendar interaction, inventory/retail checkout, bank reconciliation, chargeback/refund administration, membership billing, gift-card liabilities and advanced payroll are not shipped. Staff can create up to 12 weekly visits in one save. The server checks every date before saving and existing visit records are edited individually. Private appointment notes belong to the visit. The booking notification toggle controls the customer alert for the initial save. The former local preview modules remain for reference/tests but are no longer the native app entry point.
 
 ## Verification
 

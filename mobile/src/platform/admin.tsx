@@ -15,12 +15,14 @@ export function Team({ onProfile }: { onProfile: (id: string) => void }) {
     [email, E] = useState(""),
     [role, R] = useState("barber"),
     [loc, L] = useState("scottsdale"),
-    [code, C] = useState("");
+    [code, C] = useState(""),
+    [rosterId, SetRosterId] = useState("");
+  const roster = state.users.filter((item: RecordData) => item.rosterOnly);
   return (
     <>
       <Title
         title="Your team"
-        sub="Staff roles are granted by invitation, never by switching a demo role."
+        sub="Create an invitation to give a team member sign-in access."
       />
       {state.users
         .filter((x: RecordData) => x.role !== "customer")
@@ -28,7 +30,15 @@ export function Team({ onProfile }: { onProfile: (id: string) => void }) {
           <Card key={u.id}>
             <Text style={s.h2}>{u.name}</Text>
             <Text style={s.muted}>
-              {u.role} · {u.locations.join(", ")}{" "}
+              {u.role} ·{" "}
+              {u.locations
+                .map(
+                  (id: string) =>
+                    locations.find((location) => location.id === id)?.name ||
+                    id,
+                )
+                .join(", ")}{" "}
+              {u.rosterOnly && " · Sign-in pending"}
               {u.role === "barber"
                 ? " · " +
                   (state.settings.find(
@@ -99,7 +109,18 @@ export function Team({ onProfile }: { onProfile: (id: string) => void }) {
           </Card>
         ))}
       <Title title="Invite staff" />
-      <Field label="Name" value={name} onChangeText={N} />
+      {!!roster.length && (
+        <Picker
+          label="Who are you inviting?"
+          items={[{ id: "", name: "New staff member" }, ...roster]}
+          value={rosterId}
+          onChange={(id) => {
+            SetRosterId(id);
+            C("");
+          }}
+        />
+      )}
+      {!rosterId && <Field label="Name" value={name} onChangeText={N} />}
       <Field
         label="Email"
         value={email}
@@ -107,21 +128,25 @@ export function Team({ onProfile }: { onProfile: (id: string) => void }) {
         autoCapitalize="none"
         keyboardType="email-address"
       />
-      <Picker
-        label="Role"
-        items={[
-          { id: "barber", name: "Barber Pro" },
-          { id: "owner", name: "Owner · full access" },
-        ]}
-        value={role}
-        onChange={R}
-      />
-      <Picker
-        label="Location"
-        items={[...locations, { id: "both", name: "Both locations" }]}
-        value={loc}
-        onChange={L}
-      />
+      {!rosterId && (
+        <>
+          <Picker
+            label="Role"
+            items={[
+              { id: "barber", name: "Barber Pro" },
+              { id: "owner", name: "Owner · full access" },
+            ]}
+            value={role}
+            onChange={R}
+          />
+          <Picker
+            label="Location"
+            items={[...locations, { id: "both", name: "Both locations" }]}
+            value={loc}
+            onChange={L}
+          />
+        </>
+      )}
       <Button
         label="Create invitation"
         disabled={busy}
@@ -131,7 +156,8 @@ export function Team({ onProfile }: { onProfile: (id: string) => void }) {
             {
               name,
               email,
-              role,
+              role: rosterId ? "barber" : role,
+              barberId: rosterId || undefined,
               locations: loc === "both" ? locations.map((l) => l.id) : [loc],
             },
             (v) => C(v.code),

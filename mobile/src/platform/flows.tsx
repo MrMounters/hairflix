@@ -1,5 +1,13 @@
 import React, { useState } from "react";
-import { Text, View, Switch, Image, Alert, Pressable } from "react-native";
+import {
+  Text,
+  View,
+  Switch,
+  Image,
+  Alert,
+  Pressable,
+  StyleSheet,
+} from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import {
@@ -79,6 +87,7 @@ export function useSubmit() {
   return {
     error,
     busy,
+    setError,
     send: async (type: string, p: RecordData, done?: (v: any) => void) => {
       try {
         setError("");
@@ -93,144 +102,319 @@ export function useSubmit() {
 export function BookingForm({
   customerId = "",
   barberId = "",
+  locationId,
+  initialDate,
   done,
 }: {
   customerId?: string;
   barberId?: string;
-  done: () => void;
+  locationId?: string;
+  initialDate?: string;
+  done: (visit: RecordData) => void;
 }) {
-  const { snapshot } = usePlatform(),
-    { state, user, locations, capabilities } = snapshot!,
-    { send, error, busy } = useSubmit();
-  const [bid, B] = useState(user.role === "barber" ? user.id : barberId),
-    [cid, C] = useState(user.role === "customer" ? user.id : customerId),
-    [loc, L] = useState(user.locations[0] || locations[0].id),
-    [walk, W] = useState(false),
-    [date, D] = useState(dateNow()),
-    [time, T] = useState("10:00"),
-    [services, S] = useState<string[]>([]),
-    [name, N] = useState("");
+  const { snapshot } = usePlatform();
+  const { state, user, locations, capabilities } = snapshot!;
+  const { send, error, busy, setError } = useSubmit();
+  const staff = user.role !== "customer";
+  const barbers = state.users.filter(
+    (item: RecordData) => item.role === "barber" && item.active,
+  );
+  const shops =
+    user.role === "barber"
+      ? locations.filter((shop) => user.locations.includes(shop.id))
+      : locations;
+  const preferredBarber = barbers.find(
+    (item: RecordData) => item.id === barberId,
+  );
+  const [loc, L] = useState(
+    locationId ||
+      preferredBarber?.locations[0] ||
+      user.locations[0] ||
+      shops[0].id,
+  );
+  const [bid, B] = useState(user.role === "barber" ? user.id : barberId);
+  const [cid, C] = useState(user.role === "customer" ? user.id : customerId);
+  const [walk, W] = useState(false);
+  const [date, D] = useState(initialDate || dateNow());
+  const [time, T] = useState("10:00");
+  const [services, S] = useState<string[]>([]);
+  const [search, Search] = useState("");
+  const [name, N] = useState("");
+  const [notes, Notes] = useState("");
+  const [repeat, Repeat] = useState(false);
+  const [occurrences, Occurrences] = useState("2");
+  const [notify, Notify] = useState(true);
+  const customer = state.customers.find(
+    (entry: RecordData) => entry.id === cid,
+  );
+  const query = search.trim().toLowerCase();
+  const matches = query
+    ? state.customers
+        .filter((entry: RecordData) =>
+          [entry.name, entry.phone, entry.email].some((field) =>
+            field?.toLowerCase().includes(query),
+          ),
+        )
+        .slice(0, 8)
+    : [];
   const catalog = state.services.filter(
-      (x: RecordData) => x.active && x.barberId === bid && x.locationId === loc,
-    ),
-    total = catalog
-      .filter((x: RecordData) => services.includes(x.id))
-      .reduce((n: number, x: RecordData) => n + x.cents, 0);
+    (item: RecordData) =>
+      item.active && item.barberId === bid && item.locationId === loc,
+  );
+  const selected = catalog.filter((item: RecordData) =>
+    services.includes(item.id),
+  );
+  const total = selected.reduce(
+    (sum: number, item: RecordData) => sum + item.cents,
+    0,
+  );
+  const minutes = selected.reduce(
+    (sum: number, item: RecordData) => sum + item.minutes,
+    0,
+  );
+  const ready =
+    !!bid &&
+    (walk || !!cid) &&
+    selected.length > 0 &&
+    (walk || (date.length === 10 && time.length === 5)) &&
+    (!repeat ||
+      walk ||
+      (/^\d+$/.test(occurrences) &&
+        Number(occurrences) >= 2 &&
+        Number(occurrences) <= 12));
   return (
     <>
       <Title
-        title="Create a booking"
+        title={walk ? "New walk-in" : "New appointment"}
         sub={
           capabilities.liveBooking
-            ? "Live Hairflix calendar"
-            : "Internal pilot · does not sync to Squire"
+            ? undefined
+            : "Internal calendar · Test appointments"
         }
       />
-      <Picker
-        label="Location"
-        items={locations}
-        value={loc}
-        onChange={(v) => {
-          L(v);
-          B("");
-          S([]);
-        }}
-      />
-      {user.role !== "barber" && (
+      <View style={formStyles.section}>
+        {staff && (
+          <Picker
+            label="Visit type"
+            items={[
+              { id: "appointment", name: "Appointment" },
+              { id: "walk-in", name: "Walk-in" },
+            ]}
+            value={walk ? "walk-in" : "appointment"}
+            onChange={(value) => W(value === "walk-in")}
+          />
+        )}
+        {staff &&
+          (customer ? (
+            <View style={formStyles.selectedCustomer}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.label}>Customer</Text>
+                <Text style={s.text}>{customer.name}</Text>
+              </View>
+              <Chip
+                label="Change"
+                onPress={() => {
+                  C("");
+                  Search("");
+                }}
+              />
+            </View>
+          ) : (
+            <>
+              <Field
+                label={
+                  walk
+                    ? "Find an existing customer (optional)"
+                    : "Find a customer"
+                }
+                placeholder="Search name, email or phone"
+                value={search}
+                onChangeText={Search}
+              />
+              {matches.map((entry: RecordData) => (
+                <Pressable
+                  key={entry.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={entry.name}
+                  onPress={() => C(entry.id)}
+                  style={formStyles.option}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.text}>{entry.name}</Text>
+                    {!!(entry.phone || entry.email) && (
+                      <Text style={s.muted}>{entry.phone || entry.email}</Text>
+                    )}
+                  </View>
+                  <Icon name="chevron-forward" size={16} color={c.muted} />
+                </Pressable>
+              ))}
+              {!!query && !matches.length && (
+                <Text style={s.muted}>No matching customers.</Text>
+              )}
+              {walk && (
+                <Field
+                  label="Walk-in name (optional)"
+                  value={name}
+                  onChangeText={N}
+                />
+              )}
+            </>
+          ))}
         <Picker
-          label="Barber"
-          items={state.users.filter(
-            (x: RecordData) => x.role === "barber" && x.locations.includes(loc),
-          )}
-          value={bid}
-          onChange={(v) => {
-            B(v);
+          label="Location"
+          items={shops}
+          value={loc}
+          onChange={(value) => {
+            L(value);
+            if (
+              user.role !== "barber" &&
+              !barbers.some(
+                (item: RecordData) =>
+                  item.id === bid && item.locations.includes(value),
+              )
+            )
+              B("");
             S([]);
           }}
         />
-      )}
-      {user.role !== "customer" && (
-        <>
+        {user.role !== "barber" && (
           <Picker
-            label="Booking type"
-            items={[
-              { id: "appointment", name: "Appointment" },
-              { id: "walk-in", name: "Walk-in · start now" },
-            ]}
-            value={walk ? "walk-in" : "appointment"}
-            onChange={(v) => W(v === "walk-in")}
+            label="Barber"
+            items={barbers.filter((item: RecordData) =>
+              item.locations.includes(loc),
+            )}
+            value={bid}
+            onChange={(value) => {
+              B(value);
+              S([]);
+            }}
           />
-          <Picker
-            label="Customer"
-            items={state.customers}
-            value={cid}
-            onChange={C}
-          />
-          {walk && (
-            <Field
-              label="Walk-in name (if no customer selected)"
-              value={name}
-              onChangeText={N}
-            />
-          )}
-        </>
-      )}
-      {!walk && (
-        <>
-          <Field label="Date (YYYY-MM-DD)" value={date} onChangeText={D} />
-          <Field
-            label="Time (24-hour HH:MM, Arizona)"
-            value={time}
-            onChangeText={T}
-          />
-        </>
-      )}
-      <Text style={s.caption}>This barber’s services</Text>
-      {catalog.map((x: RecordData) => (
-        <Pressable
-          key={x.id}
-          accessibilityRole="checkbox"
-          accessibilityLabel={`${x.name}, ${x.minutes} minutes, ${dollars(x.cents)}`}
-          accessibilityState={{ checked: services.includes(x.id) }}
-          onPress={() =>
-            S(
-              services.includes(x.id)
-                ? services.filter((id) => id !== x.id)
-                : [...services, x.id],
-            )
-          }
-        >
-          <Card
-            style={{ borderColor: services.includes(x.id) ? c.red : c.line }}
-          >
-            <View style={s.row}>
-              <Icon name={serviceIcons[x.icon] || "cut-outline"} />
+        )}
+      </View>
+      <View style={formStyles.section}>
+        <Text accessibilityRole="header" style={formStyles.heading}>
+          Services
+        </Text>
+        {catalog.map((item: RecordData) => {
+          const checked = services.includes(item.id);
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityRole="checkbox"
+              accessibilityLabel={`${item.name}, ${item.minutes} minutes, ${dollars(item.cents)}`}
+              accessibilityState={{ checked }}
+              onPress={() =>
+                S((current) =>
+                  checked
+                    ? current.filter((id) => id !== item.id)
+                    : [...current, item.id],
+                )
+              }
+              style={[formStyles.option, checked && formStyles.selected]}
+            >
+              <Icon name={serviceIcons[item.icon] || "cut-outline"} />
               <View style={{ flex: 1 }}>
-                <Text style={s.text}>{x.name}</Text>
-                <Text style={s.muted}>{x.minutes} min</Text>
+                <Text style={s.text}>{item.name}</Text>
+                <Text style={s.muted}>{item.minutes} min</Text>
               </View>
-              <Text style={s.text}>{dollars(x.cents)}</Text>
-              {services.includes(x.id) && (
-                <Icon name="checkmark-circle" color={c.red} />
-              )}
+              <Text style={s.text}>{dollars(item.cents)}</Text>
+              {checked && <Icon name="checkmark-circle" color="#f47f91" />}
+            </Pressable>
+          );
+        })}
+        {!catalog.length && (
+          <Text style={s.muted}>
+            {bid
+              ? "This barber has no services at this location."
+              : "Choose a barber to see their services."}
+          </Text>
+        )}
+        {!!selected.length && (
+          <Line label={`Subtotal · ${minutes} min`} value={dollars(total)} />
+        )}
+      </View>
+      {!walk && (
+        <View style={formStyles.section}>
+          <Text accessibilityRole="header" style={formStyles.heading}>
+            Date and time
+          </Text>
+          <View style={formStyles.fieldRow}>
+            <View style={formStyles.fieldCell}>
+              <Field label="Date (YYYY-MM-DD)" value={date} onChangeText={D} />
             </View>
-          </Card>
-        </Pressable>
-      ))}
-      {!catalog.length && (
-        <Text style={s.muted}>
-          Choose a barber with services configured at this location.
+            <View style={formStyles.fieldCell}>
+              <Field
+                label="Arizona time (HH:MM)"
+                value={time}
+                onChangeText={T}
+              />
+            </View>
+          </View>
+          {staff && (
+            <>
+              <View style={s.line}>
+                <Text style={s.text}>Repeat weekly</Text>
+                <Switch
+                  accessibilityLabel="Repeat weekly"
+                  value={repeat}
+                  onValueChange={Repeat}
+                />
+              </View>
+              {repeat && (
+                <Field
+                  label="Total visits, 2–12"
+                  keyboardType="number-pad"
+                  value={occurrences}
+                  onChangeText={Occurrences}
+                  maxLength={2}
+                />
+              )}
+            </>
+          )}
+        </View>
+      )}
+      {staff && (
+        <View style={formStyles.section}>
+          <Text accessibilityRole="header" style={formStyles.heading}>
+            Notes and notifications
+          </Text>
+          {!!customer?.notes && (
+            <>
+              <Text style={s.label}>Customer notes on file</Text>
+              <Text style={s.text}>{customer.notes}</Text>
+            </>
+          )}
+          <Field
+            label="Private appointment notes (optional)"
+            value={notes}
+            onChangeText={Notes}
+            multiline
+            maxLength={1000}
+          />
+          <View style={s.line}>
+            <Text style={s.text}>Send booking notification</Text>
+            <Switch
+              accessibilityLabel="Send booking notification"
+              value={notify}
+              onValueChange={Notify}
+            />
+          </View>
+        </View>
+      )}
+      {!!error && (
+        <Text accessibilityRole="alert" style={s.error}>
+          {error}
         </Text>
       )}
-      <Line label="Services subtotal" value={dollars(total)} />
-      <Text style={s.muted}>
-        Availability is checked again on the server when you save. Overlapping
-        appointments and time off are rejected.
-      </Text>
-      {!!error && <Text style={s.error}>{error}</Text>}
       <Button
-        label="Confirm booking"
-        disabled={busy || !services.length}
+        label={
+          staff
+            ? walk
+              ? "Save walk-in"
+              : "Save appointment"
+            : "Confirm booking"
+        }
+        disabled={busy || !ready}
         onPress={() => {
           try {
             void send(
@@ -243,12 +427,19 @@ export function BookingForm({
                 client: name,
                 date,
                 start: walk ? 0 : parseTime(time),
-                serviceIds: services,
+                serviceIds: selected.map((item: RecordData) => item.id),
+                ...(staff
+                  ? {
+                      appointmentNotes: notes,
+                      notifyCustomer: notify,
+                      repeatCount: repeat && !walk ? Number(occurrences) : 1,
+                    }
+                  : {}),
               },
               done,
             );
-          } catch (e) {
-            Alert.alert("Check time", (e as Error).message);
+          } catch (error) {
+            setError((error as Error).message);
           }
         }}
       />
@@ -350,83 +541,168 @@ export function ServiceForm({
 }
 export function BlockForm({
   absence = false,
+  initialDate,
+  barberId,
+  locationId,
   done,
 }: {
   absence?: boolean;
-  done: () => void;
+  initialDate?: string;
+  barberId?: string;
+  locationId?: string;
+  done: (block: RecordData) => void;
 }) {
-  const { snapshot } = usePlatform(),
-    { user, state } = snapshot!,
-    { send, error, busy } = useSubmit();
-  const [bid, B] = useState(user.role === "barber" ? user.id : ""),
-    [from, F] = useState(dateNow()),
-    [through, T] = useState(dateNow()),
-    [full, H] = useState(true),
-    [start, S] = useState("12:00"),
-    [end, E] = useState("13:00"),
-    [reason, R] = useState("Vacation");
+  const { snapshot } = usePlatform();
+  const { user, state } = snapshot!;
+  const { send, error, busy, setError } = useSubmit();
+  const [bid, B] = useState(user.role === "barber" ? user.id : barberId || "");
+  const [from, F] = useState(initialDate || dateNow());
+  const [through, T] = useState("");
+  const [multiple, M] = useState(false);
+  const [full, H] = useState(true);
+  const [start, S] = useState("12:00");
+  const [end, E] = useState("13:00");
+  const [reason, R] = useState("");
   return (
     <>
       <Title
-        title={absence ? "Report an absence" : "Block time off"}
+        title={absence ? "Report an absence" : "Block time"}
         sub={
           absence
-            ? "Affected appointments will be flagged for owner reassignment."
-            : "Existing appointments must be resolved before blocking time."
+            ? "Affected appointments will be flagged for reassignment."
+            : "Blocks apply to this barber across their assigned shops."
         }
       />
-      {user.role === "owner" && (
-        <Picker
-          label="Barber"
-          items={state.users.filter((x: RecordData) => x.role === "barber")}
-          value={bid}
-          onChange={B}
+      <View style={formStyles.section}>
+        {user.role === "owner" && (
+          <Picker
+            label="Barber"
+            items={state.users.filter(
+              (item: RecordData) =>
+                item.role === "barber" &&
+                item.active &&
+                (!locationId || item.locations.includes(locationId)),
+            )}
+            value={bid}
+            onChange={B}
+          />
+        )}
+        <Field label="Date (YYYY-MM-DD)" value={from} onChangeText={F} />
+        <View style={s.line}>
+          <Text style={s.text}>Multiple days</Text>
+          <Switch
+            accessibilityLabel="Multiple days"
+            value={multiple}
+            onValueChange={(value) => {
+              M(value);
+              if (value && !through) T(from);
+            }}
+          />
+        </View>
+        {multiple && (
+          <Field
+            label="Last day (YYYY-MM-DD)"
+            value={through}
+            onChangeText={T}
+          />
+        )}
+      </View>
+      <View style={formStyles.section}>
+        {!absence && (
+          <>
+            <View style={s.line}>
+              <Text style={s.text}>All day</Text>
+              <Switch
+                accessibilityLabel="All day"
+                value={full}
+                onValueChange={H}
+              />
+            </View>
+            {!full && (
+              <View style={formStyles.fieldRow}>
+                <View style={formStyles.fieldCell}>
+                  <Field
+                    label="Starts (HH:MM)"
+                    value={start}
+                    onChangeText={S}
+                  />
+                </View>
+                <View style={formStyles.fieldCell}>
+                  <Field label="Ends (HH:MM)" value={end} onChangeText={E} />
+                </View>
+              </View>
+            )}
+          </>
+        )}
+        <Field
+          label="Reason (optional)"
+          placeholder={absence ? "Absence" : "Time off"}
+          value={reason}
+          onChangeText={R}
+          maxLength={100}
         />
+      </View>
+      {!!error && (
+        <Text accessibilityRole="alert" style={s.error}>
+          {error}
+        </Text>
       )}
-      <Field label="From (YYYY-MM-DD)" value={from} onChangeText={F} />
-      <Field label="Through (YYYY-MM-DD)" value={through} onChangeText={T} />
-      {!absence && (
-        <>
-          <View style={s.line}>
-            <Text style={s.text}>Full days</Text>
-            <Switch value={full} onValueChange={H} />
-          </View>
-          {!full && (
-            <>
-              <Field label="Starts HH:MM" value={start} onChangeText={S} />
-              <Field label="Ends HH:MM" value={end} onChangeText={E} />
-            </>
-          )}
-        </>
-      )}
-      <Field label="Reason" value={reason} onChangeText={R} />
-      {!!error && <Text style={s.error}>{error}</Text>}
       <Button
-        label="Save block"
-        disabled={busy}
+        label={absence ? "Report absence" : "Save block"}
+        disabled={
+          busy ||
+          !bid ||
+          from.length !== 10 ||
+          (multiple && through.length !== 10)
+        }
         onPress={() => {
           try {
+            const allDay = absence || full;
             void send(
               absence ? "absence" : "block.save",
               {
                 barberId: bid,
                 from,
-                through,
-                fullDay: full,
-                start: parseTime(start),
-                end: parseTime(end),
-                reason,
+                through: multiple ? through : from,
+                fullDay: allDay,
+                start: allDay ? 0 : parseTime(start),
+                end: allDay || end === "24:00" ? 1440 : parseTime(end),
+                reason: reason.trim() || (absence ? "Absence" : "Time off"),
               },
-              done,
+              (result) => done({ ...result, date: from }),
             );
-          } catch (e) {
-            Alert.alert("Check time", (e as Error).message);
+          } catch (error) {
+            setError((error as Error).message);
           }
         }}
       />
     </>
   );
 }
+
+const formStyles = StyleSheet.create({
+  section: {
+    borderTopWidth: 1,
+    borderTopColor: c.line,
+    paddingTop: 16,
+    marginBottom: 18,
+  },
+  heading: { ...s.h2, fontSize: 19 },
+  fieldRow: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  fieldCell: { flex: 1, minWidth: 125 },
+  option: {
+    ...s.row,
+    minHeight: 46,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: c.line,
+    backgroundColor: c.panel,
+    borderRadius: 8,
+    marginBottom: 7,
+  },
+  selected: { borderColor: "#f47f91", backgroundColor: "#36232b" },
+  selectedCustomer: { ...s.row, ...s.between, marginBottom: 14 },
+});
 export function VisitScreen({ id, done }: { id: string; done: () => void }) {
   const { snapshot, act } = usePlatform(),
     { user, state } = snapshot!,
@@ -472,9 +748,15 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
         <Line label="Approval" value={v.approvalStatus} />
         <Line label="Payment" value={v.paymentStatus} />
         {v.source === "pilot" && (
-          <Text style={s.muted}>Pilot appointment · not sent to Squire</Text>
+          <Text style={s.muted}>Test appointment</Text>
         )}
       </Card>
+      {staff && !!v.appointmentNotes && (
+        <View style={formStyles.section}>
+          <Text style={formStyles.heading}>Private appointment notes</Text>
+          <Text style={s.text}>{v.appointmentNotes}</Text>
+        </View>
+      )}
       {["booked", "needs_reassignment"].includes(v.status) && (
         <>
           <Field label="New date YYYY-MM-DD" value={date} onChangeText={D} />

@@ -1,4 +1,7 @@
 # Hairflix
-A conversion-focused redesign for the real Hairflix barbershop business using the earlier mobile template structure with Hairflix's charcoal/red identity. Primary action: new booking at a chosen location with a $5 deposit. Secondary: real haircut work, Google reviews, directions and the correct shop phone.
-Three verified Google listings: University Tempe, Apache Tempe (by Vodi), Scottsdale. Facts and imagery live in /workspace/hairflix-research. No invented reviews, prices, qualifications or availability. New booking API must protect slots, customer data and payment status. Payment account awaiting user. Marketing opt-in separate and optional. Existing SQUIRE calendar is not automatically synchronized.
-Target repository: https://github.com/MrMounters/hairflix. Keep Christina project separate.
+
+The Hairflix website serves customers in University Tempe and Scottsdale. Customers book on the web by choosing a shop, barber, service and time. Staff manage appointments and time off in the Hairflix web portal. Both use the same calendar database.
+
+Dan and Lara are assigned to Scottsdale. Use approved menus and working hours, and use verified shop information, business photos and Google reviews. Customers can book as guests and pay at the shop. The booking system saves contact details for the visit and leaves marketing off.
+
+Repository [MrMounters/hairflix](https://github.com/MrMounters/hairflix).

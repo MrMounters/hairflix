@@ -33,6 +33,7 @@ const sanitizeUser = (u) => ({
   role: u.role,
   locations: u.locations,
   active: u.active,
+  ...(u.rosterOnly ? { rosterOnly: true } : {}),
   availabilityLocked: !!u.availabilityLocked,
 });
 const allowed = (u, v) =>
@@ -47,6 +48,26 @@ const safeText = (s, max = 1000) => {
   return s.trim();
 };
 const id = () => randomUUID();
+export function ensureScottsdaleRoster(records, at) {
+  const marker = key("migrations", "scottsdale-roster-v1");
+  if (records[marker]) return;
+  for (const [name, aliases] of [
+    ["Dan", ["dan", "daniel"]],
+    ["Lara", ["lara"]],
+  ]) {
+    const existing = rows(records, "users").some(
+      (u) => u.role === "barber" && u.locations.includes("scottsdale") &&
+        aliases.includes(u.name.trim().split(/\s+/)[0].toLowerCase()),
+    );
+    if (existing) continue;
+    const barber = {
+      id: id(), name, role: "barber", locations: ["scottsdale"],
+      active: true, rosterOnly: true, at,
+    };
+    records[key("users", barber.id)] = barber;
+  }
+  records[marker] = { at };
+}
 export function createPlatformApp(env = {}, deps = {}) {
   const clock = deps.clock || Date.now,
     fetcher = deps.fetcher || fetch;
@@ -132,7 +153,7 @@ export function createPlatformApp(env = {}, deps = {}) {
   ) {
     for (const userId of new Set(userIds.filter(Boolean))) {
       const user = records[key("users", userId)];
-      if (!user?.active) continue;
+      if (!user?.active || user.rosterOnly) continue;
       const prefs = preferences(records, userId);
       if (marketing && !prefs.marketing) continue;
       const notification = {
@@ -309,6 +330,246 @@ export function createPlatformApp(env = {}, deps = {}) {
       409,
     );
   }
+  function bookVisit(r, u, p) {
+    const barberId = u.role === "barber" ? u.id : p.barberId;
+    checkLocation(u, p.locationId);
+    if (u.role === "customer") {
+      check(u.guestBooking || !r[key("users", barberId)]?.rosterOnly, "Choose an available barber.");
+      check(
+        resolveSettings(r, "booking", p.locationId, barberId).enabled,
+        "Online booking is closed for this barber.",
+      );
+    }
+    check(
+      env.APP_LIVE_BOOKING === "true" || env.APP_MODE === "pilot",
+      "The Hairflix booking calendar is closed.",
+      503,
+    );
+    let customerId = u.role === "customer" ? u.id : p.customerId,
+      customer = r[key("customers", customerId)];
+    if (!customer && u.role !== "customer" && p.walkIn) {
+      customerId = id();
+      customer = {
+        id: customerId,
+        name: p.client?.trim() || "Walk-in",
+        phone: "",
+        email: "",
+        notes: "",
+        marketingConsent: false,
+        at: clock(),
+      };
+      r[key("customers", customerId)] = customer;
+    }
+    check(customer, "Choose a customer.");
+    check(
+      Array.isArray(p.serviceIds) &&
+        p.serviceIds.length > 0 &&
+        p.serviceIds.length <= 10,
+      "Choose services.",
+    );
+    check(
+      new Set(p.serviceIds).size === p.serviceIds.length,
+      "A service was selected twice.",
+    );
+    const services = p.serviceIds.map((sid) => r[key("services", sid)]);
+    check(
+      services.every(
+        (s) =>
+          s?.active &&
+          s.barberId === barberId &&
+          s.locationId === p.locationId,
+      ),
+      "Choose services from this barber and location.",
+    );
+    const date = p.walkIn ? dayNow(clock()) : p.date,
+      start = p.walkIn
+        ? Number(
+            new Intl.DateTimeFormat("en-US", {
+              timeZone: "America/Phoenix",
+              hourCycle: "h23",
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+              .format(new Date(clock()))
+              .split(":")
+              .reduce((n, x, i) => n + Number(x) * (i ? 1 : 60), 0),
+          )
+        : p.start,
+      length = services.reduce((n, s) => n + s.minutes, 0);
+    const count = p.repeatCount ?? 1;
+    check(Number.isInteger(count) && count >= 1 && count <= 12 &&
+      (count === 1 || (u.role !== "customer" && !p.walkIn)),
+      "Choose up to 12 weekly appointments.");
+    check(validDate(date), "Choose a valid date.");
+    const dates = Array.from({length: count}, (_, i) =>
+      new Date(Date.parse(date + "T12:00Z") + i * 7 * 86400000).toISOString().slice(0, 10),
+    );
+    for (const day of dates) {
+      try {
+        checkSlot(r, barberId, p.locationId, day, start, length, null, !!p.walkIn);
+      } catch (error) {
+        if (count > 1 && error instanceof PlatformError)
+          throw new PlatformError(error.status, `${day}: ${error.message}`);
+        throw error;
+      }
+    }
+    const appointmentNotes = u.role !== "customer"
+      ? String(p.appointmentNotes || "").trim().slice(0, 1000) : undefined;
+    const policy = resolveSettings(r, "booking", p.locationId, barberId),
+      agreement = resolveSettings(r, "money", p.locationId, barberId),
+      subtotalCents = services.reduce((n, s) => n + s.cents, 0),
+      taxCents = Math.round((subtotalCents * agreement.taxBps) / 10000),
+      v = {
+        id: id(),
+        customerId,
+        client: customer.name,
+        barberId,
+        locationId: p.locationId,
+        date,
+        start,
+        duration: length,
+        services: services.map((s) => ({ ...s })),
+        subtotalCents,
+        taxCents,
+        totalCents: subtotalCents + taxCents,
+        tipCents: 0,
+        policy,
+        agreement,
+        status: "booked",
+        approvalStatus: "not_requested",
+        paymentStatus: "unpaid",
+        appointmentNotes,
+        source: p.walkIn
+          ? "walk-in"
+          : env.APP_MODE === "pilot"
+            ? "pilot"
+            : u.guestBooking ? "web" : "app",
+        at: clock(),
+        revision: 1,
+      };
+    if (policy.prepay && !p.walkIn) {
+      check(
+        capabilities().payments,
+        "Online prepayment requires a connected payment provider. No appointment has been confirmed.",
+        503,
+      );
+    }
+    for (const [index, day] of dates.entries()) {
+      const visit = index === 0 ? v : { ...v, id: id(), date: day };
+      r[key("visits", visit.id)] = visit;
+      appointmentEvent(r, u, visit, "Appointment booked", p.notifyCustomer !== false);
+    }
+    return {
+      ...v,
+      ...(count > 1 ? { bookedCount: count } : {}),
+      ...(u.role === "customer" ? { agreement: undefined } : {}),
+    };
+  }
+  function publicBookingOpen() {
+    return ready() && (env.APP_LIVE_BOOKING === "true" || env.APP_MODE === "pilot");
+  }
+  function publicService(records, locationId, barberId, serviceId) {
+    const barber = records[key("users", barberId)];
+    const service = records[key("services", serviceId)];
+    const policy = resolveSettings(records, "booking", locationId, barberId);
+    if (!publicBookingOpen() || !policy.enabled || policy.prepay ||
+      !barber?.active || barber.role !== "barber" ||
+      !barber.locations.includes(locationId) ||
+      !service?.active || service.barberId !== barberId || service.locationId !== locationId)
+      return null;
+    return { barber, service, policy };
+  }
+  function publicPrice(records, service) {
+    const { taxBps } = resolveSettings(records, "money", service.locationId, service.barberId);
+    return service.cents + Math.round(service.cents * taxBps / 10000);
+  }
+  function publicCatalog(records) {
+    return {
+      today: dayNow(clock()),
+      pilot: env.APP_MODE === "pilot",
+      locations: LOCATIONS.map((location) => ({
+        ...location,
+        services: rows(records, "services").flatMap((entry) => {
+          const available = publicService(records, location.id, entry.barberId, entry.id);
+          if (!available) return [];
+          const { barber, service, policy } = available;
+          return [{
+            id: service.id,
+            barberId: barber.id,
+            barber: barber.name,
+            name: service.name,
+            minutes: service.minutes,
+            totalCents: publicPrice(records, service),
+            lastDate: dayNow(clock() + policy.windowDays * 86400000),
+          }];
+        }),
+      })),
+    };
+  }
+  function publicTimes(records, { locationId, barberId, serviceId, date }) {
+    const available = publicService(records, locationId, barberId, serviceId);
+    check(available, "That service is unavailable. Choose another service.", 409);
+    check(validDate(date), "Choose a valid date.");
+    const { service, policy } = available;
+    const starts = [];
+    for (let start = 0; start + service.minutes <= 1440; start += policy.slotMinutes) {
+      try {
+        checkSlot(records, barberId, locationId, date, start, service.minutes, null);
+        starts.push(start);
+      } catch (error) {
+        if (!(error instanceof PlatformError)) throw error;
+      }
+    }
+    return { date, starts };
+  }
+  function savePublicBooking(records, body, ip) {
+    const { requestId, locationId, barberId, serviceId, date, start, totalCents } = body;
+    check(typeof requestId === "string" && /^[0-9a-f-]{36}$/i.test(requestId),
+      "Reload the form and try again.");
+    const name = safeText(body.name, 80);
+    const email = safeText(body.email, 150).toLowerCase();
+    const phone = safeText(body.phone, 30);
+    const digits = phone.replace(/\D/g, "");
+    check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Enter a valid email address.");
+    check(/^[+\d(). \-]+$/.test(phone) && digits.length >= 10 && digits.length <= 15,
+      "Enter a phone number with area code.");
+    const operation = key("web-booking", sha(requestId));
+    const digest = sha(JSON.stringify([name, email, phone, locationId, barberId, serviceId, date, start, totalCents]));
+    if (records[operation]) {
+      check(records[operation].digest === digest,
+        "Start a new booking for a different appointment.", 409);
+      return records[operation].receipt;
+    }
+    const throttle = key("web-rate", sha(ip || "unknown"));
+    const limit = records[throttle];
+    check(!limit || limit.until <= clock() || limit.count < 5,
+      "Too many bookings in a short period. Call the shop for help.", 429);
+    const available = publicService(records, locationId, barberId, serviceId);
+    check(available, "That service is unavailable. Choose another service.", 409);
+    const { service, barber } = available;
+    check(totalCents === publicPrice(records, service),
+      "The price changed. Review the service before booking.", 409);
+    const customer = { id: id(), name, email, phone, notes: "", marketingConsent: false, at: clock() };
+    records[key("customers", customer.id)] = customer;
+    const visit = bookVisit(records, { id: customer.id, role: "customer", guestBooking: true }, {
+      locationId, barberId, date, start, serviceIds: [serviceId],
+    });
+    const receipt = {
+      id: visit.id,
+      locationId,
+      barber: barber.name,
+      service: service.name,
+      date: visit.date,
+      start: visit.start,
+      minutes: visit.duration,
+      totalCents: visit.totalCents,
+      pilot: visit.source === "pilot",
+    };
+    records[operation] = { digest, receipt };
+    records[throttle] = limit?.until > clock()
+      ? { ...limit, count: limit.count + 1 } : { until: clock() + 600000, count: 1 };
+    return receipt;
+  }
   function thread(r, customerId, barberId) {
     let t = rows(r, "threads").find(
       (t) => t.customerId === customerId && t.barberId === barberId,
@@ -319,7 +580,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     }
     return t;
   }
-  function appointmentEvent(r, u, v, event) {
+  function appointmentEvent(r, u, v, event, notifyCustomer = true) {
     if (!v.customerId) return;
     const t = thread(r, v.customerId, v.barberId),
       m = {
@@ -343,7 +604,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     notify(
       r,
       [
-        v.customerId,
+        ...(notifyCustomer ? [v.customerId] : []),
         v.barberId,
         ...(v.policy?.notifyOwner ? owners(r) : []),
       ].filter((x) => x !== u.id),
@@ -359,6 +620,7 @@ export function createPlatformApp(env = {}, deps = {}) {
         .filter(
           (x) =>
             x.active &&
+            (u.role !== "customer" || !x.rosterOnly) &&
             (u.role === "owner" || x.id === u.id || x.role === "barber"),
         )
         .map(sanitizeUser);
@@ -405,7 +667,9 @@ export function createPlatformApp(env = {}, deps = {}) {
         .filter((v) => allowed(u, v))
         .map((v) => ({
           ...v,
-          ...(u.role === "customer" ? { agreement: undefined } : {}),
+          ...(u.role === "customer"
+            ? { agreement: undefined, appointmentNotes: undefined }
+            : {}),
           ...(u.role !== "customer" && !v.shareNotesWithBarber
             ? { customerNotes: undefined }
             : {}),
@@ -430,7 +694,8 @@ export function createPlatformApp(env = {}, deps = {}) {
         );
     if (type === "services")
       return rows(r, type).filter(
-        (x) => x.active || u.role === "owner" || x.barberId === u.id,
+        (x) => (x.active || u.role === "owner" || x.barberId === u.id) &&
+          (u.role !== "customer" || !r[key("users", x.barberId)]?.rosterOnly),
       );
     if (type === "threads")
       return rows(r, type).filter(
@@ -703,15 +968,23 @@ export function createPlatformApp(env = {}, deps = {}) {
           /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email),
         "Enter email.",
       );
+      const rosterBarber = p.barberId ? r[key("users", p.barberId)] : null;
+      if (p.barberId)
+        check(
+          p.role === "barber" && rosterBarber?.active && rosterBarber.rosterOnly,
+          "Choose a barber who still needs sign-in access.",
+        );
       const code = randomBytes(24).toString("base64url"),
         invite = {
           id: id(),
           email: p.email.toLowerCase(),
-          name: safeText(p.name, 80),
+          name: rosterBarber?.name || safeText(p.name, 80),
           role: p.role,
-          locations: (p.locations || ["scottsdale"]).filter((x) =>
-            LOCATIONS.some((l) => l.id === x),
-          ),
+          locations: rosterBarber?.locations ||
+            (p.locations || ["scottsdale"]).filter((x) =>
+              LOCATIONS.some((l) => l.id === x),
+            ),
+          barberId: rosterBarber?.id,
           tokenHash: sha(code),
           expiresAt: clock() + 7 * 86400000,
           at: clock(),
@@ -977,125 +1250,7 @@ export function createPlatformApp(env = {}, deps = {}) {
       );
       return result;
     }
-    if (type === "visit.book") {
-      const barberId = u.role === "barber" ? u.id : p.barberId;
-      checkLocation(u, p.locationId);
-      if (u.role === "customer")
-        check(
-          resolveSettings(r, "booking", p.locationId, barberId).enabled,
-          "Online booking is not enabled. Use the current Squire booking link.",
-        );
-      check(
-        env.APP_LIVE_BOOKING === "true" || env.APP_MODE === "pilot",
-        "Activate the booking integration/cutover before taking live appointments.",
-        503,
-      );
-      let customerId = u.role === "customer" ? u.id : p.customerId,
-        customer = r[key("customers", customerId)];
-      if (!customer && u.role !== "customer" && p.walkIn) {
-        customerId = id();
-        customer = {
-          id: customerId,
-          name: p.client?.trim() || "Walk-in",
-          phone: "",
-          email: "",
-          notes: "",
-          marketingConsent: false,
-          at: clock(),
-        };
-        r[key("customers", customerId)] = customer;
-      }
-      check(customer, "Choose a customer.");
-      check(
-        Array.isArray(p.serviceIds) &&
-          p.serviceIds.length > 0 &&
-          p.serviceIds.length <= 10,
-        "Choose services.",
-      );
-      check(
-        new Set(p.serviceIds).size === p.serviceIds.length,
-        "A service was selected twice.",
-      );
-      const services = p.serviceIds.map((sid) => r[key("services", sid)]);
-      check(
-        services.every(
-          (s) =>
-            s?.active &&
-            s.barberId === barberId &&
-            s.locationId === p.locationId,
-        ),
-        "Choose services from this barber and location.",
-      );
-      const date = p.walkIn ? dayNow(clock()) : p.date,
-        start = p.walkIn
-          ? Number(
-              new Intl.DateTimeFormat("en-US", {
-                timeZone: "America/Phoenix",
-                hourCycle: "h23",
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-                .format(new Date(clock()))
-                .split(":")
-                .reduce((n, x, i) => n + Number(x) * (i ? 1 : 60), 0),
-            )
-          : p.start,
-        length = services.reduce((n, s) => n + s.minutes, 0);
-      checkSlot(
-        r,
-        barberId,
-        p.locationId,
-        date,
-        start,
-        length,
-        null,
-        !!p.walkIn,
-      );
-      const policy = resolveSettings(r, "booking", p.locationId, barberId),
-        agreement = resolveSettings(r, "money", p.locationId, barberId),
-        subtotalCents = services.reduce((n, s) => n + s.cents, 0),
-        taxCents = Math.round((subtotalCents * agreement.taxBps) / 10000),
-        v = {
-          id: id(),
-          customerId,
-          client: customer.name,
-          barberId,
-          locationId: p.locationId,
-          date,
-          start,
-          duration: length,
-          services: services.map((s) => ({ ...s })),
-          subtotalCents,
-          taxCents,
-          totalCents: subtotalCents + taxCents,
-          tipCents: 0,
-          policy,
-          agreement,
-          status: "booked",
-          approvalStatus: "not_requested",
-          paymentStatus: "unpaid",
-          source: p.walkIn
-            ? "walk-in"
-            : env.APP_MODE === "pilot"
-              ? "pilot"
-              : "app",
-          at: clock(),
-          revision: 1,
-        };
-      if (policy.prepay && !p.walkIn) {
-        check(
-          capabilities().payments,
-          "Online prepayment requires a connected payment provider. No appointment has been confirmed.",
-          503,
-        );
-      }
-      r[key("visits", v.id)] = v;
-      appointmentEvent(r, u, v, "Appointment booked");
-      return {
-        ...v,
-        ...(u.role === "customer" ? { agreement: undefined } : {}),
-      };
-    }
+    if (type === "visit.book") return bookVisit(r, u, p);
     const visitActions = [
       "visit.cancel",
       "visit.reschedule",
@@ -1457,7 +1612,7 @@ export function createPlatformApp(env = {}, deps = {}) {
       audit(r, u, type, v.id, old, v);
       return {
         ...v,
-        ...(u.role === "customer" ? { agreement: undefined } : {}),
+        ...(u.role === "customer" ? { agreement: undefined, appointmentNotes: undefined } : {}),
         ...(u.role !== "customer" && !v.shareNotesWithBarber
           ? { customerNotes: undefined }
           : {}),
@@ -2004,6 +2159,11 @@ export function createPlatformApp(env = {}, deps = {}) {
           },
           cors,
         );
+      if (req.path === "/api/platform/public-booking" && req.method === "GET") {
+        const records = publicBookingOpen() ? (await (await repo()).read()).records : {};
+        const query = req.query || {};
+        return response(200, query.date ? publicTimes(records, query) : publicCatalog(records), cors);
+      }
       check(ready(), "App storage is not configured.", 503);
       let body = {};
       if (req.body?.length) {
@@ -2013,6 +2173,11 @@ export function createPlatformApp(env = {}, deps = {}) {
         } catch {
           throw new PlatformError(400, "Invalid JSON.");
         }
+      }
+      if (req.path === "/api/platform/public-booking" && req.method === "POST") {
+        check(body && typeof body === "object" && !Array.isArray(body), "Enter valid booking details.");
+        const receipt = await transaction((records) => savePublicBooking(records, body, req.ip));
+        return response(200, receipt, cors);
       }
       if (req.path === "/api/platform/auth/session" && req.method === "POST") {
         const ip = sha(req.ip || "unknown");
@@ -2048,7 +2213,8 @@ export function createPlatformApp(env = {}, deps = {}) {
                 equal(x.tokenHash, sha(body.inviteCode || "")),
             );
             let role = "customer",
-              locations = ["scottsdale"];
+              locations = ["scottsdale"],
+              rosterBarber;
             if (body.mode === "activate") {
               check(
                 !rows(r, "users").some((x) => x.role === "owner") &&
@@ -2063,22 +2229,30 @@ export function createPlatformApp(env = {}, deps = {}) {
               check(invite, "Invitation is invalid or expired.", 403);
               role = invite.role;
               locations = invite.locations;
+              if (invite.barberId) {
+                rosterBarber = r[key("users", invite.barberId)];
+                check(rosterBarber?.active && rosterBarber.rosterOnly,
+                  "This staff invitation can no longer be used.", 409);
+                locations = rosterBarber.locations;
+              }
               invite.used = true;
             }
             u = {
-              id: id(),
+              ...rosterBarber,
+              id: rosterBarber?.id || id(),
               email,
-              name: safeText(body.name, 80),
+              name: rosterBarber?.name || safeText(body.name, 80),
               role,
               locations,
               active: true,
+              rosterOnly: undefined,
               passwordHash: passwordHash(password),
               at: clock(),
             };
             r[key("users", u.id)] = u;
             if (role === "barber") {
               const scope = "barber/" + u.id;
-              r[key("settings", scope + "/profile")] = {
+              r[key("settings", scope + "/profile")] ||= {
                 id: scope + "/profile",
                 scope,
                 group: "profile",
@@ -2159,6 +2333,7 @@ export function createPlatformApp(env = {}, deps = {}) {
               401,
             );
           }
+          if (u.role === "owner") ensureScottsdaleRoster(r, clock());
           const session = {
             id: sha(token),
             userId: u.id,
@@ -2234,7 +2409,8 @@ export function createPlatformApp(env = {}, deps = {}) {
         ])
           state[t] = usable(r, u, t);
         state.barberProfiles = rows(r, "users")
-          .filter((b) => b.active && b.role === "barber")
+          .filter((b) => b.active && b.role === "barber" &&
+            (u.role !== "customer" || !b.rosterOnly))
           .map((b) => {
             const p = resolveSettings(r, "profile", null, b.id);
             return {

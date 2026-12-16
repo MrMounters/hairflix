@@ -45,6 +45,7 @@ import {
   clockTime,
 } from "./flows";
 import { Team, Customers, Reports, Growth } from "./admin";
+import { StaffCalendar, BlockDetails } from "./calendar";
 function Auth() {
   const { login, busy, error, configured } = usePlatform(),
     [mode, M] = useState("login"),
@@ -148,15 +149,6 @@ function Auth() {
         invitation or the initial private activation code.
       </Text>
       <Button
-        label="Book through Squire"
-        secondary
-        onPress={() =>
-          void Linking.openURL(
-            "https://getsquire.com/booking/brands/hairflix-barbershop",
-          )
-        }
-      />
-      <Button
         label="Privacy policy"
         secondary
         onPress={() =>
@@ -194,7 +186,8 @@ function AppContent() {
     { snapshot, loading, busy, error, act, refresh, logout, request } = client;
   const [tab, T] = useState("home"),
     [page, P] = useState<RecordData | null>(null),
-    [loc, L] = useState("all"),
+    [loc, L] = useState(""),
+    [notice, setNotice] = useState(""),
     [date, D] = useState(dateNow()),
     [thread, H] = useState(""),
     [text, X] = useState(""),
@@ -248,6 +241,7 @@ function AppContent() {
     );
   const { user, state, capabilities, locations } = snapshot;
   const navigate = (kind: string, extra: RecordData = {}) => {
+    setNotice("");
     P({ kind, ...extra });
     client.clearError();
   };
@@ -346,20 +340,7 @@ function AppContent() {
         {!capabilities.liveBooking && (
           <Card>
             <Text style={s.text}>Internal pilot</Text>
-            <Text style={s.muted}>
-              Hairflix’s public calendar is still on Squire. Bookings here do
-              not sync there and must not be treated as confirmed shop
-              appointments.
-            </Text>
-            <Button
-              label="Book through Squire"
-              secondary
-              onPress={() =>
-                void Linking.openURL(
-                  "https://getsquire.com/booking/brands/hairflix-barbershop",
-                )
-              }
-            />
+            <Text style={s.muted}>Appointments in this workspace are for testing.</Text>
           </Card>
         )}
         <View style={s.chips}>
@@ -448,13 +429,32 @@ function AppContent() {
     );
   }
   function calendar() {
+    if (staff) {
+      const staffLocation = loc || (owner ? "scottsdale" : user.locations[0]);
+      return (
+        <StaffCalendar
+          date={date}
+          location={staffLocation}
+          notice={notice}
+          setDate={(day) => {
+            D(day);
+            setNotice("");
+          }}
+          setLocation={(location) => {
+            L(location);
+            setNotice("");
+          }}
+          navigate={navigate}
+        />
+      );
+    }
     return (
       <>
         <Title title={owner ? "Master calendar" : "Your calendar"} />
         <Picker
           label="Location"
           items={[{ id: "all", name: "All locations" }, ...locations]}
-          value={loc}
+          value={loc || "all"}
           onChange={L}
         />
         <Field label="Date YYYY-MM-DD" value={date} onChangeText={D} />
@@ -463,40 +463,14 @@ function AppContent() {
           icon="add"
           onPress={() => navigate("booking")}
         />
-        {staff && (
-          <View style={s.chips}>
-            <Chip label="Block time" onPress={() => navigate("block")} />
-            <Chip label="Report absence" onPress={() => navigate("absence")} />
-          </View>
-        )}
         {state.visits
           .filter(
             (v: RecordData) =>
-              v.date === date && (loc === "all" || v.locationId === loc),
+              v.date === date &&
+              (!loc || loc === "all" || v.locationId === loc),
           )
           .sort((a: RecordData, b: RecordData) => a.start - b.start)
           .map(visitCard)}
-        {state.blocks
-          .filter((b: RecordData) => b.date === date)
-          .map((b: RecordData) => (
-            <Card key={b.id}>
-              <Text style={s.text}>
-                {name(b.barberId)} · {b.reason}
-              </Text>
-              <Text style={s.muted}>
-                {clockTime(b.start)}–
-                {b.end === 1440 ? "24:00" : clockTime(b.end)}
-              </Text>
-              {staff && (
-                <Button
-                  label="Remove block"
-                  secondary
-                  disabled={busy}
-                  onPress={() => invoke("block.remove", { id: b.id })}
-                />
-              )}
-            </Card>
-          ))}
       </>
     );
   }
@@ -901,14 +875,45 @@ function AppContent() {
       case "booking":
         return (
           <BookingForm
-            done={done}
+            done={(visit) => {
+              if (staff && tab === "calendar") {
+                D(visit.date);
+                L(visit.locationId);
+                setNotice(
+                  visit.bookedCount
+                    ? `${visit.bookedCount} appointments saved.`
+                    : "Appointment saved.",
+                );
+              }
+              done();
+            }}
             customerId={page.customerId}
             barberId={page.barberId}
+            locationId={page.locationId}
+            initialDate={page.date}
           />
         );
       case "block":
       case "absence":
-        return <BlockForm absence={page.kind === "absence"} done={done} />;
+        return (
+          <BlockForm
+            absence={page.kind === "absence"}
+            initialDate={page.date}
+            locationId={page.locationId}
+            barberId={page.barberId}
+            done={(block) => {
+              if (tab === "calendar") {
+                D(block.date);
+                setNotice(
+                  page.kind === "absence" ? "Absence saved." : "Time blocked.",
+                );
+              }
+              done();
+            }}
+          />
+        );
+      case "blockDetails":
+        return <BlockDetails id={page.id} done={done} />;
       case "visit":
         return <VisitScreen id={page.id} done={done} />;
       case "settings":
@@ -1122,7 +1127,7 @@ function AppContent() {
             <Text style={s.muted}>
               Stripe, Wallet, Tap to Pay, Instagram, WhatsApp, gift cards and
               memberships need separate provider implementation and credentials.
-              Public bookings continue through Squire.
+              Hairflix web bookings appear in your calendar.
             </Text>
             <Button
               label="Process queued notifications"

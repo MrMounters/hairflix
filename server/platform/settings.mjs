@@ -10,8 +10,7 @@ export const DEFAULTS = {
     description: "",
     address: "",
     supportUrl: "",
-    publicBookingUrl:
-      "https://getsquire.com/booking/brands/hairflix-barbershop",
+    publicBookingUrl: "/book.html",
     timezone: "America/Phoenix",
   },
   booking: {
@@ -143,7 +142,8 @@ export function validateSettings(group, input) {
       v[k] = text(v[k], k === "description" ? 1000 : 250);
     check(v.name.length > 0, "Business name is required.");
     for (const k of ["supportUrl", "publicBookingUrl"])
-      if (v[k]) check(/^https:\/\//.test(v[k]), "Links must use HTTPS.");
+      if (v[k]) check(/^https:\/\//.test(v[k]) || (k === "publicBookingUrl" && v[k] === "/book.html"),
+        "Links must use HTTPS.");
     check(v.timezone === "America/Phoenix", "Use the shop’s Arizona timezone.");
   }
   if (group === "booking") {
