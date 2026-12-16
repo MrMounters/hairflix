@@ -2,7 +2,7 @@
 
 ## Twilio setup
 
-1. In the [Twilio Console](https://console.twilio.com/), open **Verify → Services** and create a service named **Hairflix**. Copy its Service SID, which starts with `VE`.
+1. In the [Twilio Console](https://console.twilio.com/), open **Verify → Services** and create a service named **Hairflix**. Copy its Service SID, which starts with `VA`.
 2. Open **Account → API keys & tokens**, then create a **Standard** API key. Copy the key SID, which starts with `SK`, and its secret. Twilio displays the secret once. Use the same Twilio account for the key and service.
 3. Under the Verify service’s settings, keep Fraud Guard enabled. Use [Verify Geo Permissions](https://www.twilio.com/docs/verify/preventing-toll-fraud/verify-geo-permissions) to allow destinations Hairflix expects to text. Test with a number you control. Twilio trial accounts can send only to verified recipient numbers. A paid Twilio account is needed to verify arbitrary customers. Check [Verify pricing](https://www.twilio.com/en-us/verify/pricing) before activating production.
 4. In [Hairflix on Vercel](https://vercel.com/mrmounters-projects/hairflix/settings/environment-variables), add `TWILIO_VERIFY_SERVICE_SID`, `TWILIO_API_KEY_SID`, and `TWILIO_API_KEY_SECRET` to **Production**. Mark the API key secret as Sensitive. Redeploy after all three values are saved.

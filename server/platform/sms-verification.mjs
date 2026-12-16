@@ -20,7 +20,7 @@ export function createSmsVerification({ env, transaction, fetcher, clock }) {
   const service = env.TWILIO_VERIFY_SERVICE_SID?.trim();
   const apiKey = env.TWILIO_API_KEY_SID?.trim();
   const secret = env.TWILIO_API_KEY_SECRET?.trim();
-  const enabled = /^VE[\da-f]{32}$/i.test(service || "") &&
+  const enabled = /^VA[\da-f]{32}$/i.test(service || "") &&
     /^SK[\da-f]{32}$/i.test(apiKey || "") && !!secret;
   const ownerPhone = smsPhone(env.APP_OWNER_VERIFY_PHONE);
 

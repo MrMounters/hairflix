@@ -874,7 +874,7 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
   const ownerPhone = "+14805550102";
   const customerPhone = "+14805550101";
   const env = {
-    TWILIO_VERIFY_SERVICE_SID: "VE" + "1".repeat(32),
+    TWILIO_VERIFY_SERVICE_SID: "VA" + "1".repeat(32),
     TWILIO_API_KEY_SID: "SK" + "2".repeat(32),
     TWILIO_API_KEY_SECRET: "fixture-verify-secret",
     APP_OWNER_VERIFY_PHONE: ownerPhone,
