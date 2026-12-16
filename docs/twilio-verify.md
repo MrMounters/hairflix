@@ -15,4 +15,4 @@ With Verify configured, customers request a code, enter it, and then save the ap
 
 Customers can return to **My appointments** and sign in with the same verified phone number. Barbers and owners can still sign in using email and password in the staff portal. The owner can also enable text sign-in by opening **Settings → Account details → Set up owner text sign-in** after password sign-in. The phone number must match the private `APP_OWNER_VERIFY_PHONE` setting. This does not grant an owner role to a public customer account.
 
-With all three Verify settings empty, the legacy booking flow remains available. If Verify settings are partially configured, new web bookings wait for text verification to become available.
+The booking flow stays available while the three Verify settings are incomplete or have an invalid format. Once the full configuration is in place, a booking requires a verified text code.

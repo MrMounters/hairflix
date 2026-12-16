@@ -937,3 +937,23 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
   assert.equal(signedInOwner.user.role, "owner");
   assert.equal(sent, 4);
 });
+
+test("incomplete Twilio setup leaves public booking available", async (t) => {
+  const f = await fixture(t, {
+    APP_SCOTTSDALE_SETUP: "true",
+    TWILIO_API_KEY_SID: "SK" + "1".repeat(32),
+    TWILIO_API_KEY_SECRET: "fixture-secret",
+  });
+  const catalog = await f.req("public-booking");
+  assert.equal(catalog.smsVerification, false);
+  assert.equal(catalog.smsRequired, false);
+  const dan = catalog.locations.find((location) => location.id === "scottsdale")
+    .services.find((service) => service.barber === "Dan");
+  const booking = await f.req("public-booking", {
+    requestId: "9d9b6f0f-6d07-4fae-9d4c-82b54a8cf10f",
+    name: "Test customer", email: "cal-test@example.com", phone: "480-555-0103",
+    barberId: dan.barberId, serviceIds: [dan.id], locationId: "scottsdale",
+    date: "2026-11-25", start: 600, totalCents: dan.totalCents,
+  });
+  assert.equal(booking.status, 200);
+});
