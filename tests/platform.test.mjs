@@ -751,7 +751,7 @@ test("public web bookings share the staff calendar without exposing contact data
   const scottsdale = catalog.locations.find((location) => location.id === "scottsdale");
   assert.deepEqual(scottsdale.services.find((service) => service.id === serviceId), {
     id: serviceId, barberId: dan.id, barber: "Dan", barberPhoto: "/assets/dan-scottsdale.webp", name: "Haircut",
-    minutes: 30, totalCents: 3500, lastDate: "2027-02-22",
+    minutes: 30, cents: 3500, taxBps: 0, totalCents: 3500, lastDate: "2027-02-22",
   });
   const booking = {
     name: "Web Guest", email: "guest@example.com", phone: "480-555-0101",
@@ -811,4 +811,42 @@ test("Scottsdale setup publishes the shared menu once and preserves an owner edi
   const refreshed = (await f.req(path)).locations.find((l) => l.id === "scottsdale").services;
   assert.equal(refreshed.length, menu.length);
   assert.equal(refreshed.find((s) => s.id === haircut.id).totalCents, 3700);
+});
+
+test("web booking reserves the combined service duration and rejects a mixed barber selection", async (t) => {
+  const f = await fixture(t, { APP_SCOTTSDALE_SETUP: "true" });
+  const path = "public-booking";
+  const available = (await f.req(path)).locations.find((location) => location.id === "scottsdale").services;
+  const haircut = available.find((item) => item.barber === "Dan" && item.name === "Regular haircut");
+  const beard = available.find((item) => item.barber === "Dan" && item.name === "Hot towel beard trim");
+  const otherBarber = available.find((item) => item.barber === "Lara");
+  const ids = [haircut.id, beard.id];
+  const booking = {
+    name: "Multiple Services", email: "multi@example.com", phone: "480-555-0102",
+    locationId: "scottsdale", barberId: haircut.barberId, serviceIds: ids,
+    date: "2026-11-25", start: 600, totalCents: 6000,
+    requestId: "72e4efe9-942d-4dc8-bf26-151f9b5642a0",
+  };
+  const query = new URLSearchParams({
+    date: booking.date, locationId: booking.locationId, barberId: booking.barberId,
+    serviceIds: JSON.stringify(ids),
+  });
+  assert.equal((await f.req(path + "?" + query)).starts.at(-1), 1035);
+  assert.equal((await f.req(path, { ...booking, serviceIds: [haircut.id, otherBarber.id] })).status, 409);
+  assert.equal((await f.req(path, { ...booking, serviceIds: [haircut.id, haircut.id] })).status, 400);
+  assert.equal((await f.req(path, { ...booking, totalCents: 3500 })).status, 409);
+  const result = await f.req(path, booking);
+  assert.equal(result.status, 200);
+  assert.equal(result.minutes, 35);
+  assert.deepEqual(result.services, [
+    { name: "Regular haircut", minutes: 20 },
+    { name: "Hot towel beard trim", minutes: 15 },
+  ]);
+  assert.equal((await f.req(path, booking)).id, result.id);
+  const slots = (await f.req(path + "?" + query)).starts;
+  assert.ok(!slots.includes(630));
+  assert.ok(slots.includes(645));
+  const { state } = await f.req("state", null, f.owner.token);
+  assert.equal(state.visits.length, 1);
+  assert.equal(state.visits[0].duration, 35);
 });

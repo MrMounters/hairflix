@@ -49,6 +49,13 @@ const safeText = (s, max = 1000) => {
   return s.trim();
 };
 const id = () => randomUUID();
+function appointmentPrice(services, taxBps) {
+  const subtotalCents = services.reduce((total, service) => total + service.cents, 0);
+  const taxCents = Math.round((subtotalCents * taxBps) / 10000);
+  return { subtotalCents, taxCents, totalCents: subtotalCents + taxCents };
+}
+const appointmentMinutes = (services) =>
+  services.reduce((total, service) => total + service.minutes, 0);
 export function ensureScottsdaleRoster(records, at) {
   const marker = key("migrations", "scottsdale-roster-v1");
   if (records[marker]) return;
@@ -396,7 +403,7 @@ export function createPlatformApp(env = {}, deps = {}) {
               .reduce((n, x, i) => n + Number(x) * (i ? 1 : 60), 0),
           )
         : p.start,
-      length = services.reduce((n, s) => n + s.minutes, 0);
+      length = appointmentMinutes(services);
     const count = p.repeatCount ?? 1;
     check(Number.isInteger(count) && count >= 1 && count <= 12 &&
       (count === 1 || (u.role !== "customer" && !p.walkIn)),
@@ -418,8 +425,6 @@ export function createPlatformApp(env = {}, deps = {}) {
       ? String(p.appointmentNotes || "").trim().slice(0, 1000) : undefined;
     const policy = resolveSettings(r, "booking", p.locationId, barberId),
       agreement = resolveSettings(r, "money", p.locationId, barberId),
-      subtotalCents = services.reduce((n, s) => n + s.cents, 0),
-      taxCents = Math.round((subtotalCents * agreement.taxBps) / 10000),
       v = {
         id: id(),
         customerId,
@@ -430,9 +435,7 @@ export function createPlatformApp(env = {}, deps = {}) {
         start,
         duration: length,
         services: services.map((s) => ({ ...s })),
-        subtotalCents,
-        taxCents,
-        totalCents: subtotalCents + taxCents,
+        ...appointmentPrice(services, agreement.taxBps),
         tipCents: 0,
         policy,
         agreement,
@@ -480,10 +483,6 @@ export function createPlatformApp(env = {}, deps = {}) {
       return null;
     return { barber, service, policy };
   }
-  function publicPrice(records, service) {
-    const { taxBps } = resolveSettings(records, "money", service.locationId, service.barberId);
-    return service.cents + Math.round(service.cents * taxBps / 10000);
-  }
   async function bookingRecords() {
     if (!publicBookingOpen()) return {};
     const { records } = await (await repo()).read();
@@ -505,6 +504,7 @@ export function createPlatformApp(env = {}, deps = {}) {
           const available = publicService(records, location.id, entry.barberId, entry.id);
           if (!available) return [];
           const { barber, service, policy } = available;
+          const { taxBps } = resolveSettings(records, "money", location.id, barber.id);
           return [{
             id: service.id,
             barberId: barber.id,
@@ -512,22 +512,46 @@ export function createPlatformApp(env = {}, deps = {}) {
             barberPhoto: scottsdaleBarberPhoto(barber, location.id),
             name: service.name,
             minutes: service.minutes,
-            totalCents: publicPrice(records, service),
+            cents: service.cents,
+            taxBps,
+            totalCents: appointmentPrice([service], taxBps).totalCents,
             lastDate: dayNow(clock() + policy.windowDays * 86400000),
           }];
         }),
       })),
     };
   }
-  function publicTimes(records, { locationId, barberId, serviceId, date }) {
-    const available = publicService(records, locationId, barberId, serviceId);
-    check(available, "That service is unavailable. Choose another service.", 409);
-    check(validDate(date), "Choose a valid date.");
-    const { service, policy } = available;
-    const starts = [];
-    for (let start = 0; start + service.minutes <= 1440; start += policy.slotMinutes) {
+  function publicServiceIds(serviceIds, serviceId) {
+    const ids = serviceIds ?? [serviceId];
+    check(Array.isArray(ids) && ids.length && ids.length <= 10 &&
+      ids.every((id) => typeof id === "string" && id.length > 0) &&
+      new Set(ids).size === ids.length, "Choose up to 10 different services.");
+    return ids;
+  }
+  function publicSelection(records, locationId, barberId, ids) {
+    const available = ids.map((id) => publicService(records, locationId, barberId, id));
+    check(available.every(Boolean), "A selected service is unavailable. Choose services from the same barber and shop.", 409);
+    const { barber, policy } = available[0];
+    const services = available.map(({ service }) => service);
+    return { barber, policy, services };
+  }
+  function publicTimes(records, { locationId, barberId, serviceId, serviceIds, date }) {
+    let selected;
+    if (serviceIds !== undefined) {
       try {
-        checkSlot(records, barberId, locationId, date, start, service.minutes, null);
+        selected = JSON.parse(serviceIds);
+      } catch {
+        throw new PlatformError(400, "Choose valid services.");
+      }
+    }
+    const ids = publicServiceIds(selected, serviceId);
+    const { services, policy } = publicSelection(records, locationId, barberId, ids);
+    check(validDate(date), "Choose a valid date.");
+    const minutes = appointmentMinutes(services);
+    const starts = [];
+    for (let start = 0; start + minutes <= 1440; start += policy.slotMinutes) {
+      try {
+        checkSlot(records, barberId, locationId, date, start, minutes, null);
         starts.push(start);
       } catch (error) {
         if (!(error instanceof PlatformError)) throw error;
@@ -536,7 +560,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     return { date, starts };
   }
   function savePublicBooking(records, body, ip) {
-    const { requestId, locationId, barberId, serviceId, date, start, totalCents } = body;
+    const { requestId, locationId, barberId, serviceId, serviceIds, date, start, totalCents } = body;
     check(typeof requestId === "string" && /^[0-9a-f-]{36}$/i.test(requestId),
       "Reload the form and try again.");
     const name = safeText(body.name, 80);
@@ -546,8 +570,12 @@ export function createPlatformApp(env = {}, deps = {}) {
     check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Enter a valid email address.");
     check(/^[+\d(). \-]+$/.test(phone) && digits.length >= 10 && digits.length <= 15,
       "Enter a phone number with area code.");
+    const ids = publicServiceIds(serviceIds, serviceId);
     const operation = key("web-booking", sha(requestId));
-    const digest = sha(JSON.stringify([name, email, phone, locationId, barberId, serviceId, date, start, totalCents]));
+    const digest = sha(JSON.stringify([
+      name, email, phone, locationId, barberId, ids.length === 1 ? ids[0] : ids,
+      date, start, totalCents,
+    ]));
     if (records[operation]) {
       check(records[operation].digest === digest,
         "Start a new booking for a different appointment.", 409);
@@ -557,21 +585,21 @@ export function createPlatformApp(env = {}, deps = {}) {
     const limit = records[throttle];
     check(!limit || limit.until <= clock() || limit.count < 5,
       "Too many bookings in a short period. Call the shop for help.", 429);
-    const available = publicService(records, locationId, barberId, serviceId);
-    check(available, "That service is unavailable. Choose another service.", 409);
-    const { service, barber } = available;
-    check(totalCents === publicPrice(records, service),
+    const { services, barber } = publicSelection(records, locationId, barberId, ids);
+    const { taxBps } = resolveSettings(records, "money", locationId, barberId);
+    check(totalCents === appointmentPrice(services, taxBps).totalCents,
       "The price changed. Review the service before booking.", 409);
     const customer = { id: id(), name, email, phone, notes: "", marketingConsent: false, at: clock() };
     records[key("customers", customer.id)] = customer;
     const visit = bookVisit(records, { id: customer.id, role: "customer", guestBooking: true }, {
-      locationId, barberId, date, start, serviceIds: [serviceId],
+      locationId, barberId, date, start, serviceIds: ids,
     });
     const receipt = {
       id: visit.id,
       locationId,
       barber: barber.name,
-      service: service.name,
+      service: services.map((service) => service.name).join(", "),
+      services: services.map(({ name, minutes }) => ({ name, minutes })),
       date: visit.date,
       start: visit.start,
       minutes: visit.duration,
