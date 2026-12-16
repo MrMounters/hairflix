@@ -3,9 +3,14 @@ import { locations as shops, directions, maps } from "./data.js";
 const panel = document.querySelector("#booking-panel");
 const aside = document.querySelector("#booking-aside");
 const progress = [...document.querySelectorAll(".booking-progress li")];
-const endpoint = "/api/platform/public-booking";
+const endpoint = "/api/platform/";
 const labels = ["Choose a shop", "Choose a barber and service", "Pick a time", "Your details"];
-const requestedShop = new URLSearchParams(location.search).get("location");
+const params = new URLSearchParams(location.search);
+const requestedShop = params.get("location");
+const accountView = params.get("signin") === "1";
+const accountKey = "hairflix-web-customer";
+let bookingChallenge, account, accountChallenge;
+let accountPhone = "";
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const displayDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC", weekday: "short", month: "short", day: "numeric",
@@ -24,12 +29,14 @@ let selectedServices = [];
 let step = 0, loading = false, submitting = false;
 let times = [], issue = "", request = null, slotRequest = 0;
 
-async function api(query = "", body) {
-  const response = await fetch(endpoint + query, {
-    ...(body ? {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    } : {}),
-    signal: AbortSignal.timeout(15000),
+async function api(query = "", body, { path = "public-booking", token } = {}) {
+  const response = await fetch(endpoint + path + query, {
+    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+    },
+    signal: AbortSignal.timeout(20000),
   });
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.error || "Booking is temporarily unavailable."), { status: response.status });
@@ -168,17 +175,76 @@ function confirmation() {
   <div class="booking-actions"><a class="button" download="hairflix-appointment.ics" href="${calendarFile(receipt)}">Add to calendar</a></div>
   <p class="confirmation-contact booking-meta">Need to make a change? Call <a href="tel:${shop.tel}">${shop.phone}</a>.</p>`;
 }
+const smsNotice = "Hairflix will text you a one-time code. Message and data rates may apply.";
+const smsCodeField = `<label class="booking-field">Text code
+  <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+    pattern="[0-9]{4,10}" maxlength="10" required>
+</label>`;
+const smsStart = (phone, purpose) =>
+  api("", { phone, purpose, consent: true }, { path: "auth/sms/start" });
+const smsCheck = (challengeId, code, purpose) =>
+  api("", { challengeId, code, purpose }, { path: "auth/sms/check" });
+
+function renderAccount(focus = false) {
+  if (account) {
+    const { visits } = account.state;
+    panel.innerHTML = `<h2 tabindex="-1">Your appointments</h2>
+      ${visits.length ? `<ul class="saved-visits">${[...visits].sort((a, b) =>
+        b.date.localeCompare(a.date) || b.start - a.start,
+      ).map((visit) => {
+        const location = shops.find((item) => item.id === visit.locationId);
+        return `<li><strong>${dateLabel(visit.date)} at ${timeLabel(visit.start)} Arizona time</strong>
+          <span>${escapeHtml(location?.label)} · ${escapeHtml(visit.status.replace(/_/g, " "))}</span>
+          <span>${visit.services.map((service) => escapeHtml(service.name)).join(", ")}</span></li>`;
+      }).join("")}</ul>` : "<p>Appointments verified with this number will appear here.</p>"}
+      <div class="booking-actions"><a class="button" href="/book.html">Book a cut</a>
+      <button type="button" class="booking-back" data-action="sign-out">Sign out</button></div>`;
+  } else if (!catalog.smsVerification) {
+    panel.innerHTML = '<h2 tabindex="-1">Text sign-in is unavailable</h2><p><a href="/book.html">Back to booking</a></p>';
+  } else {
+    panel.innerHTML = `<h2 tabindex="-1">Sign in with your phone</h2>
+      <p role="alert" id="booking-error">${escapeHtml(issue)}</p>
+      <form id="account-form">
+        <label class="booking-field">Mobile number <input name="phone" type="tel" autocomplete="tel" required maxlength="30"
+          value="${escapeHtml(accountPhone)}" ${accountChallenge ? "readonly" : ""}></label>
+        ${accountChallenge ? smsCodeField : ""}
+        <p class="booking-meta">${accountChallenge ? "Enter the code from your text." : smsNotice}</p>
+        <div class="booking-actions"><button type="submit" class="button" ${submitting ? "disabled" : ""}>
+          ${submitting ? "Working…" : accountChallenge ? "Sign in" : "Text me a code"}</button>
+          ${accountChallenge ? '<button type="button" class="booking-back" data-action="account-reset">Use a different number or request a new code</button>' : ""}
+        </div>
+      </form>`;
+  }
+  if (focus) panel.querySelector("h2").focus();
+}
 function detailsStep() {
+  if (catalog.smsRequired && !catalog.smsVerification) {
+    return `<p>Text verification is temporarily unavailable. Call <a href="tel:${shop.tel}">${shop.phone}</a> to book.</p>${actions("")}`;
+  }
+  const sms = catalog.smsVerification;
+  const hasCode = sms && bookingChallenge && !bookingChallenge.verified;
+  const sendCode = sms && !bookingChallenge;
+  const label = submitting ? "Working…" : sendCode ? "Text me a code"
+    : hasCode ? "Verify & book" : "Confirm appointment";
   return `<form id="booking-form">
     ${recap({ ...selection(), date, start })}
     <label class="booking-field">Full name <input name="name" autocomplete="name" required maxlength="80" value="${escapeHtml(contact.name)}"></label>
     <label class="booking-field">Email <input name="email" type="email" autocomplete="email" required maxlength="150" value="${escapeHtml(contact.email)}"></label>
-    <label class="booking-field">Phone <input name="phone" type="tel" autocomplete="tel" required maxlength="30" value="${escapeHtml(contact.phone)}"></label>
+    <label class="booking-field">Mobile number <input name="phone" type="tel" autocomplete="tel" required maxlength="30"
+      value="${escapeHtml(contact.phone)}" ${bookingChallenge ? "readonly" : ""}></label>
+    ${hasCode ? smsCodeField : ""}
+    ${sendCode ? `<p class="booking-meta">${smsNotice}</p>` : ""}
+    ${bookingChallenge && sms ? '<button class="booking-back" type="button" data-action="booking-reset">Change number or request a new code</button>' : ""}
     <p class="booking-meta">We use these details to manage your visit. <a href="/privacy.html">Privacy & booking</a></p>
-    ${actions(submitting ? "Saving…" : "Confirm appointment", !submitting)}
+    ${actions(label, !submitting)}
   </form>`;
 }
 function render(focusHeading = false) {
+  if (accountView) {
+    progress[0].parentElement.hidden = true;
+    renderAccount(focusHeading);
+    return;
+  }
   for (const [index, item] of progress.entries()) {
     item.classList.toggle("completed", !!receipt || index < step);
     if (index === step && !receipt) item.setAttribute("aria-current", "step");
@@ -236,11 +302,33 @@ async function loadTimes(focus = false) {
     }
   }
 }
-panel.addEventListener("click", (event) => {
+panel.addEventListener("click", async (event) => {
   const control = event.target.closest("[data-action]");
   if (!control || submitting) return;
   const { action, value } = control.dataset;
   issue = "";
+  if (action === "sign-out") {
+    const token = sessionStorage.getItem(accountKey);
+    sessionStorage.removeItem(accountKey);
+    account = undefined;
+    accountChallenge = undefined;
+    accountPhone = "";
+    render(true);
+    if (token) await api("", {}, { path: "auth/logout", token }).catch(() => {});
+    return;
+  }
+  if (action === "account-reset") {
+    accountChallenge = undefined;
+    render();
+    panel.querySelector('[name="phone"]').focus();
+    return;
+  }
+  if (action === "booking-reset") {
+    bookingChallenge = undefined;
+    render();
+    panel.querySelector('[name="phone"]').focus();
+    return;
+  }
   if (action === "shop") chooseShop(value);
   if (action === "barber") {
     barberId = value;
@@ -286,30 +374,71 @@ panel.addEventListener("input", (event) => {
 });
 panel.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (step !== 3 || submitting || receipt) return;
-  Object.assign(contact, Object.fromEntries(new FormData(event.target)));
-  const details = {
-    ...contact, locationId: shop.id, barberId, date, start,
-    serviceIds: selectedServices.map(({ id }) => id), totalCents: selection().totalCents,
-  };
-  const signature = JSON.stringify(details);
-  if (request?.signature !== signature) request = { signature, id: crypto.randomUUID() };
-  submitting = true;
+  if (submitting || receipt || (!accountView && step !== 3) ||
+    !["account-form", "booking-form"].includes(event.target.id)) return;
+  const fields = Object.fromEntries(new FormData(event.target));
   issue = "";
+  submitting = true;
+  if (accountView) accountPhone = fields.phone;
+  else {
+    contact.name = fields.name;
+    contact.email = fields.email;
+    contact.phone = fields.phone;
+  }
   render();
+  let focusCode = false;
   try {
-    receipt = await api("", { ...details, requestId: request.id });
+    if (accountView) {
+      if (!accountChallenge) {
+        accountChallenge = await smsStart(accountPhone, "customer");
+        focusCode = true;
+      } else {
+        const signedIn = await smsCheck(accountChallenge.challengeId, fields.code, "customer");
+        account = await api("", undefined, { path: "state", token: signedIn.token });
+        sessionStorage.setItem(accountKey, signedIn.token);
+      }
+    } else if (catalog.smsVerification && !bookingChallenge) {
+      bookingChallenge = await smsStart(contact.phone, "booking");
+      focusCode = true;
+    } else {
+      if (catalog.smsVerification && !bookingChallenge.verified) {
+        await smsCheck(bookingChallenge.challengeId, fields.code, "booking");
+        bookingChallenge.verified = true;
+      }
+      const details = {
+        ...contact, locationId: shop.id, barberId, date, start,
+        serviceIds: selectedServices.map(({ id }) => id), totalCents: selection().totalCents,
+      };
+      const signature = JSON.stringify(details);
+      if (request?.signature !== signature) request = { signature, id: crypto.randomUUID() };
+      receipt = await api("", {
+        ...details, requestId: request.id, challengeId: bookingChallenge?.challengeId,
+      });
+    }
   } catch (error) {
-    issue = error.message || "Couldn’t save your appointment. Try again.";
+    issue = error.message || "Couldn’t finish. Try again.";
   } finally {
     submitting = false;
-    render(!!receipt);
-    if (issue) panel.querySelector("#booking-error").scrollIntoView({ block: "nearest" });
+    render(!!receipt || !!account);
+    if (focusCode) panel.querySelector('[name="code"]')?.focus();
+    if (issue) panel.querySelector("#booking-error")?.scrollIntoView({ block: "nearest" });
   }
 });
 try {
   catalog = await api();
-  if (shops.some((item) => item.id === requestedShop)) {
+  document.querySelector("#booking-account-link").hidden = accountView || !catalog.smsVerification;
+  if (accountView) {
+    const token = sessionStorage.getItem(accountKey);
+    if (token) {
+      try {
+        account = await api("", undefined, { path: "state", token });
+      } catch (error) {
+        if (error.status === 401) sessionStorage.removeItem(accountKey);
+        else issue = error.message;
+      }
+    }
+  }
+  if (!accountView && shops.some((item) => item.id === requestedShop)) {
     chooseShop(requestedShop);
     step = 1;
   }

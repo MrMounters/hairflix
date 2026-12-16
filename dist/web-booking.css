@@ -250,3 +250,9 @@
   min-height: 14rem;
 }
 .booking-directions { display: inline-block; margin-top: .3rem; }
+.header .booking-header-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem 1rem; }
+.saved-visits { list-style: none; margin: 1rem 0; padding: 0; border-top: 1px solid #b5aba0; }
+.saved-visits li { display: grid; gap: .2rem; padding-block: .85rem; border-bottom: 1px solid #b5aba0; }
+.saved-visits li span { color: #574d46; }
+
+.booking-content .booking-progress[hidden] { display: none; }

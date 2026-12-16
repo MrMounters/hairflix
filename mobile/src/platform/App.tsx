@@ -46,13 +46,76 @@ import {
 } from "./flows";
 import { Team, Customers, Reports, Growth } from "./admin";
 import { StaffCalendar, BlockDetails } from "./calendar";
+function OwnerPhoneVerification({
+  linking,
+  done,
+}: {
+  linking?: boolean;
+  done: (phone: string) => void;
+}) {
+  const { request, login, busy } = usePlatform();
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [challengeId, setChallengeId] = useState("");
+  const [issue, setIssue] = useState("");
+  const [working, setWorking] = useState(false);
+  const purpose = linking ? "owner-link" : "owner-login";
+  async function submit() {
+    setWorking(true);
+    setIssue("");
+    try {
+      if (!challengeId) {
+        const result = await request("auth/sms/start", { phone, purpose, consent: true });
+        setChallengeId(result.challengeId);
+      } else if (linking) {
+        await request("auth/sms/check", { code, challengeId, purpose });
+        done(phone);
+      } else {
+        await login({ code, challengeId, purpose });
+      }
+    } catch (error) {
+      setIssue((error as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+  return (
+    <>
+      <Title title={linking ? "Verify owner mobile number" : "Owner text sign-in"} />
+      <Field label="Owner mobile number" value={phone} onChangeText={setPhone}
+        keyboardType="phone-pad" autoComplete="tel" editable={!challengeId && !working} />
+      {challengeId ? (
+        <Field label="Text code" value={code} onChangeText={setCode}
+          keyboardType="number-pad" autoComplete="one-time-code" maxLength={10} />
+      ) : (
+        <Text style={s.muted}>Hairflix will text you a one-time code. Message and data rates may apply.</Text>
+      )}
+      {!!issue && <Text accessibilityRole="alert" style={s.error}>{issue}</Text>}
+      <Button label={challengeId ? "Verify code" : "Text me a code"}
+        disabled={working || busy || (!challengeId ? !phone.trim() : !/^\d{4,10}$/.test(code))}
+        onPress={() => void submit()} />
+      {!!challengeId && <Button label="Use a different number or request a new code" secondary disabled={working}
+        onPress={() => { setChallengeId(""); setCode(""); setIssue(""); }} />}
+    </>
+  );
+}
 function Auth() {
-  const { login, busy, error, configured } = usePlatform(),
+  const { login, busy, error, configured, request } = usePlatform(),
     [mode, M] = useState("login"),
     [email, E] = useState(""),
     [password, P] = useState(""),
     [name, N] = useState(""),
-    [code, C] = useState("");
+    [code, C] = useState(""),
+    [ownerSms, setOwnerSms] = useState(false);
+  useEffect(() => {
+    if (configured) void request("config").then((result) => setOwnerSms(result.ownerSms)).catch(() => {});
+  }, [configured]);
+  if (mode === "owner-sms") return (
+    <View style={{ maxWidth: 500, width: "100%", alignSelf: "center" }}>
+      <OwnerPhoneVerification done={() => {}} />
+      <Button label="Back to staff sign-in" secondary onPress={() => M("login")} />
+    </View>
+  );
   return (
     <View style={{ maxWidth: 500, width: "100%", alignSelf: "center" }}>
       <Text style={[s.caption, { marginTop: 30 }]}>
@@ -144,6 +207,7 @@ function Auth() {
           }).catch(() => {})
         }
       />
+      {ownerSms && <Button label="Owner sign-in by text" secondary onPress={() => M("owner-sms")} />}
       <Text style={[s.muted, { marginTop: 20 }]}>
         Customers create their own accounts. Barber and owner access requires an
         invitation or the initial private activation code.
@@ -159,9 +223,22 @@ function Auth() {
   );
 }
 function AccountDetails() {
-  const { snapshot, act, busy } = usePlatform(),
+  const { snapshot, act, busy, refresh } = usePlatform(),
     [name, N] = useState(snapshot!.user.name),
-    [phone, P] = useState(snapshot!.user.phone || "");
+    [phone, P] = useState(snapshot!.user.phone || ""),
+    [verifyingOwner, setVerifyingOwner] = useState(false),
+    [ownerVerified, setOwnerVerified] = useState(false);
+  if (verifyingOwner) return (
+    <>
+      <OwnerPhoneVerification linking done={(verifiedPhone) => {
+        P(verifiedPhone);
+        setVerifyingOwner(false);
+        setOwnerVerified(true);
+        void refresh().catch(() => {});
+      }} />
+      <Button label="Back to account details" secondary onPress={() => setVerifyingOwner(false)} />
+    </>
+  );
   return (
     <>
       <Title title="Account details" />
@@ -178,6 +255,12 @@ function AccountDetails() {
         disabled={busy}
         onPress={() => void act("user.update", { name, phone }).catch(() => {})}
       />
+      {snapshot!.user.role === "owner" && snapshot!.capabilities.ownerSms && (
+        <>
+          {ownerVerified && <Text style={s.muted}>Owner text sign-in is ready.</Text>}
+          <Button label="Set up owner text sign-in" secondary onPress={() => setVerifyingOwner(true)} />
+        </>
+      )}
     </>
   );
 }

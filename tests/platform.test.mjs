@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createPlatformApp } from "../server/platform/app.mjs";
 import { SqlitePlatformRepository } from "../server/platform/repository.mjs";
 const now = Date.parse("2026-11-24T16:00:00Z");
-async function fixture(t, extra = {}) {
+async function fixture(t, extra = {}, runtime = {}) {
   const dir = await mkdtemp(join(tmpdir(), "hf-platform-")),
     file = join(dir, "app.sqlite");
   const repo = await SqlitePlatformRepository.open(file);
@@ -21,15 +21,15 @@ async function fixture(t, extra = {}) {
     PUBLIC_ORIGIN: "https://example.com",
     ...extra,
   };
-  const clock = () => now;
+  const clock = runtime.clock || (() => now);
   const build = () =>
     createPlatformApp(env, {
       repository: repo,
       clock,
-      fetcher: async () => ({
+      fetcher: runtime.fetcher || (async () => ({
         ok: true,
         json: async () => ({ id: "email-accepted" }),
-      }),
+      })),
     });
   app = build();
   let n = 0;
@@ -849,4 +849,79 @@ test("web booking reserves the combined service duration and rejects a mixed bar
   const { state } = await f.req("state", null, f.owner.token);
   assert.equal(state.visits.length, 1);
   assert.equal(state.visits[0].duration, 35);
+});
+
+test("Twilio text verification gates web bookings, links future sign-in and separates owner access", async (t) => {
+  let time = now;
+  let sent = 0;
+  const ownerPhone = "+14805550102";
+  const customerPhone = "+14805550101";
+  const env = {
+    TWILIO_VERIFY_SERVICE_SID: "VE" + "1".repeat(32),
+    TWILIO_API_KEY_SID: "SK" + "2".repeat(32),
+    TWILIO_API_KEY_SECRET: "fixture-verify-secret",
+    APP_OWNER_VERIFY_PHONE: ownerPhone,
+  };
+  const f = await fixture(t, env, {
+    clock: () => time,
+    fetcher: async (url, options) => {
+      assert.ok(url.startsWith("https://verify.twilio.com/v2/Services/" + env.TWILIO_VERIFY_SERVICE_SID));
+      assert.equal(options.method, "POST");
+      assert.equal(options.headers.Authorization, "Basic " + Buffer.from(env.TWILIO_API_KEY_SID + ":" + env.TWILIO_API_KEY_SECRET).toString("base64"));
+      if (url.endsWith("/Verifications")) {
+        assert.equal(options.body.get("Channel"), "sms");
+        assert.ok([customerPhone, ownerPhone].includes(options.body.get("To")));
+        sent++;
+        return { ok: true, json: async () => ({ status: "pending", sid: "VE" + "3".repeat(32) }) };
+      }
+      assert.equal(options.body.get("VerificationSid"), "VE" + "3".repeat(32));
+      if (options.body.get("Code") !== "654321") return { ok: false, status: 404 };
+      return { ok: true, json: async () => ({ status: "approved" }) };
+    },
+  });
+  const { defaults } = await f.req("state", null, f.owner.token);
+  await f.act(f.owner, "settings.save", {
+    group: "booking", scope: "location/scottsdale", revision: 0,
+    value: { ...defaults.booking, enabled: true },
+  });
+  const begin = (phone, purpose, token) => f.req("auth/sms/start", { phone, purpose, consent: true }, token);
+  const verify = (challenge, purpose, token, code = "654321") =>
+    f.req("auth/sms/check", { challengeId: challenge.challengeId, purpose, code }, token);
+  const appointment = {
+    name: "Verified Guest", email: "verified@example.com", phone: customerPhone,
+    barberId: f.barber.user.id, serviceIds: [f.service.id], locationId: "scottsdale",
+    date: "2026-11-25", start: 600, totalCents: f.service.cents,
+    requestId: "48b4cb68-bde6-4c70-8dc1-5928c21623c0",
+  };
+  assert.equal((await f.req("public-booking", appointment)).status, 403);
+  assert.equal((await f.req("auth/sms/start", { phone: customerPhone, purpose: "booking" })).status, 400);
+  const challenge = await begin(customerPhone, "booking");
+  assert.equal(challenge.status, 200);
+  assert.equal((await begin(customerPhone, "booking")).status, 429);
+  assert.equal((await verify(challenge, "customer")).status, 409);
+  assert.equal((await verify(challenge, "booking", undefined, "123456")).status, 400);
+  assert.equal((await verify(challenge, "booking")).verified, true);
+  assert.equal((await f.req("public-booking", { ...appointment, challengeId: challenge.challengeId, phone: ownerPhone })).status, 403);
+  const booked = await f.req("public-booking", { ...appointment, challengeId: challenge.challengeId });
+  assert.equal(booked.status, 200);
+  assert.equal((await f.req("public-booking", appointment)).id, booked.id);
+  assert.equal((await f.req("public-booking", { ...appointment, start: 690,
+    requestId: "b4d725c9-2ed3-46fb-b4d3-45f86976ceb9", challengeId: challenge.challengeId })).status, 403);
+  time += 61000;
+  const login = await verify(await begin(customerPhone, "customer"), "customer");
+  assert.equal(login.user.role, "customer");
+  const customerState = (await f.req("state", null, login.token)).state;
+  assert.deepEqual(customerState.visits.map((visit) => visit.id), [booked.id]);
+  assert.equal(customerState.visits[0].client, "Verified Guest");
+  assert.ok(!customerState.customers[0].marketingConsent);
+  assert.equal((await begin(ownerPhone, "owner-login")).status, 403);
+  assert.equal((await begin(ownerPhone, "owner-link", f.barber.token)).status, 403);
+  const enrollment = await begin(ownerPhone, "owner-link", f.owner.token);
+  assert.equal(enrollment.status, 200);
+  assert.equal((await verify(enrollment, "owner-link", f.owner.token)).verified, true);
+  time += 61000;
+  const signedInOwner = await verify(await begin(ownerPhone, "owner-login"), "owner-login");
+  assert.equal(signedInOwner.user.id, f.owner.user.id);
+  assert.equal(signedInOwner.user.role, "owner");
+  assert.equal(sent, 4);
 });

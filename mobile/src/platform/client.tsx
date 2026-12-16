@@ -139,7 +139,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   }
   const login = async (data: RecordData) =>
     run(async () => {
-      const result = await request("auth/session", data);
+      const path = data.purpose === "owner-login" ? "auth/sms/check" : "auth/session";
+      const result = await request(path, data);
       await credentials.set(result.token);
       token.current = result.token;
       await refresh();

@@ -1,0 +1,136 @@
+import { createHash, randomUUID } from "node:crypto";
+import { check, key, PlatformError } from "./settings.mjs";
+
+const digest = (value) => createHash("sha256").update(String(value)).digest("hex");
+const lifetime = 10 * 60 * 1000;
+export const smsChallengeKey = (id) => key("sms-challenges", id);
+export const smsCustomerKey = (phone) => key("sms-customers", digest(phone));
+
+export function smsPhone(input) {
+  if (typeof input !== "string" || input.length > 32 || !/^[+\d(). -]+$/.test(input))
+    return null;
+  const digits = input.replace(/\D/g, "");
+  if (input.trim().startsWith("+"))
+    return /^[1-9]\d{9,14}$/.test(digits) ? "+" + digits : null;
+  if (/^\d{10}$/.test(digits)) return "+1" + digits;
+  return /^1\d{10}$/.test(digits) ? "+" + digits : null;
+}
+
+export function createSmsVerification({ env, transaction, fetcher, clock }) {
+  const service = env.TWILIO_VERIFY_SERVICE_SID;
+  const apiKey = env.TWILIO_API_KEY_SID;
+  const secret = env.TWILIO_API_KEY_SECRET;
+  const enabled = /^VE[\da-f]{32}$/i.test(service || "") &&
+    /^SK[\da-f]{32}$/i.test(apiKey || "") && !!secret;
+  const ownerPhone = smsPhone(env.APP_OWNER_VERIFY_PHONE);
+
+  async function verifyRequest(path, fields) {
+    try {
+      const res = await fetcher(`https://verify.twilio.com/v2/Services/${service}/${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: "Basic " + Buffer.from(apiKey + ":" + secret).toString("base64"),
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams(fields),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (path === "VerificationCheck" && (res.status === 400 || res.status === 404)) return null;
+      if (res.status === 429) throw new PlatformError(429, "Too many attempts. Wait before requesting another code.");
+      if (!res.ok) throw new PlatformError(503, "Text verification is temporarily unavailable.");
+      return await res.json();
+    } catch (error) {
+      if (error instanceof PlatformError) throw error;
+      throw new PlatformError(503, "Text verification is temporarily unavailable.");
+    }
+  }
+
+  async function start({ phone, purpose, consent }, ip, actor) {
+    check(enabled, "Text verification is temporarily unavailable.", 503);
+    check(["booking", "customer", "owner-login", "owner-link"].includes(purpose), "Choose a verification method.");
+    check(consent === true, "Choose to receive a verification text first.");
+    const to = smsPhone(phone);
+    check(to, "Enter a valid mobile number.");
+    const at = clock();
+    const challenge = { id: randomUUID(), phone: to, purpose, actorId: actor?.id,
+      expiresAt: at + lifetime, attempts: 0, state: "sending" };
+    await transaction((records) => {
+      if (purpose === "owner-link") {
+        check(actor?.role === "owner" && actor.active && to === ownerPhone, "Enter the configured owner mobile number.", 403);
+      }
+      if (purpose === "owner-login") {
+        const binding = records[key("sms-owner", "verified")];
+        const owner = binding && records[key("users", binding.userId)];
+        check(binding?.phone === to && to === ownerPhone && owner?.active && owner.role === "owner",
+          "Use your staff password to sign in and verify the owner number first.", 403);
+      }
+      for (const [record, value] of Object.entries(records)) {
+        if ((record.startsWith("sms-rate:") || record.startsWith("sms-challenges:")) && value.expiresAt <= at)
+          delete records[record];
+      }
+      for (const [subject, max, cooldown] of [
+        ["global", 45, 0],
+        ["phone/" + to, 3, 60000],
+        ["ip/" + (ip || "unknown"), 12, 0],
+      ]) {
+        const rateKey = key("sms-rate", digest(subject));
+        const rate = records[rateKey] || { count: 0, expiresAt: at + 30 * 60000 };
+        check(rate.count < max, "Too many texts requested. Try again in 30 minutes.", 429);
+        check(!rate.lastAt || at - rate.lastAt >= cooldown, "Wait one minute before requesting another text.", 429);
+        records[rateKey] = { ...rate, count: rate.count + 1, lastAt: at };
+      }
+      records[smsChallengeKey(challenge.id)] = challenge;
+    });
+    const result = await verifyRequest("Verifications", { To: to, Channel: "sms" });
+    check(result.status === "pending" && /^VE[\da-f]{32}$/i.test(result.sid || ""),
+      "Twilio could not send a verification text.", 503);
+    await transaction((records) => {
+      const pending = records[smsChallengeKey(challenge.id)];
+      check(pending, "Request a new code.");
+      pending.state = "pending";
+      pending.providerSid = result.sid;
+    });
+    return { challengeId: challenge.id };
+  }
+
+  async function approve({ challengeId, code, purpose }, actor) {
+    check(enabled, "Text verification is temporarily unavailable.", 503);
+    check(typeof challengeId === "string" && /^[\da-f-]{36}$/i.test(challengeId) &&
+      typeof code === "string" && /^\d{4,10}$/.test(code), "Enter the code from your text.");
+    const challenge = await transaction((records) => {
+      const item = records[smsChallengeKey(challengeId)];
+      check(item?.expiresAt > clock() && item.purpose === purpose && item.actorId === actor?.id,
+        "This code has expired. Request a new text.", 409);
+      if (item.state === "approved") return item;
+      check(item.state === "pending" && !(item.checkingUntil > clock()), "Wait for the current verification to finish or request a new text.", 409);
+      check(item.attempts < 5, "Too many incorrect codes. Request a new text.", 429);
+      item.attempts++;
+      item.checkingUntil = clock() + 15000;
+      return item;
+    });
+    if (challenge.state === "approved") return;
+    let result;
+    try {
+      result = await verifyRequest("VerificationCheck", { VerificationSid: challenge.providerSid, Code: code });
+    } finally {
+      await transaction((records) => {
+        const item = records[smsChallengeKey(challengeId)];
+        if (!item || item.checkingUntil !== challenge.checkingUntil) return;
+        delete item.checkingUntil;
+        if (result?.status === "approved") item.state = "approved";
+      });
+    }
+    check(result?.status === "approved", "That code is incorrect or expired.", 400);
+  }
+
+  function take(records, challengeId, purpose, actor, phone) {
+    const item = records[smsChallengeKey(challengeId)];
+    check(item?.expiresAt > clock() && item.state === "approved" && item.purpose === purpose &&
+      item.actorId === actor?.id && (!phone || phone === item.phone),
+      "Verify this mobile number with a text code first.", 403);
+    item.state = "used";
+    return item;
+  }
+
+  return { enabled, required: !!(service || apiKey || secret), ownerPhone, start, approve, take };
+}

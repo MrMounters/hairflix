@@ -6,15 +6,18 @@
   <meta name="theme-color" content="#171717">
   <title>Book your cut | Hairflix Barbershop</title>
   <link rel="stylesheet" href="/styles.css?v=hairflix-app">
-  <link rel="stylesheet" href="/web-booking.css?v=confirmation">
+  <link rel="stylesheet" href="/web-booking.css?v=phone">
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-  <script type="module" src="/web-booking.js?v=confirmation"></script>
+  <script type="module" src="/web-booking.js?v=phone"></script>
 </head>
 <body>
   <header class="header frame">
     <a class="brand" href="/"><img class="brand-lockup" src="/assets/hairflix-logo.svg" alt="Hairflix Barbershop" width="496" height="132"></a>
-    <a class="text-link light-link" href="/">Back to Hairflix</a>
+    <nav class="booking-header-links" aria-label="Hairflix booking">
+      <a class="text-link light-link" id="booking-account-link" href="/book.html?signin=1" hidden>My appointments</a>
+      <a class="text-link light-link" href="/">Back to Hairflix</a>
+    </nav>
   </header>
   <main class="frame booking-layout">
     <div class="booking-content">

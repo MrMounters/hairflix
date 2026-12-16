@@ -1,3 +1,4 @@
+import { createSmsVerification, smsCustomerKey, smsPhone } from "./sms-verification.mjs";
 import { SCOTTSDALE_MENU_SETUP, scottsdaleBarberPhoto, seedScottsdaleBooking } from "./scottsdale-menu.mjs";
 import { deliverNotifications } from "./delivery.mjs";
 import {
@@ -125,9 +126,34 @@ export function createPlatformApp(env = {}, deps = {}) {
       "Another person changed these records. Refresh and try again.",
     );
   }
+  const sms = createSmsVerification({ env, transaction, fetcher, clock });
+  function verifiedCustomer(records, phone, contact = {}) {
+    const phoneKey = smsCustomerKey(phone);
+    const userId = records[phoneKey]?.userId || id();
+    const user = records[key("users", userId)] ||= {
+      id: userId, name: contact.name || "Hairflix customer", role: "customer",
+      phone, locations: [], active: true, at: clock(),
+    };
+    check(user.active && user.role === "customer", "This customer account is inactive.", 403);
+    const customer = records[key("customers", userId)] ||= {
+      id: userId, userId, name: user.name, phone, email: "", notes: "", marketingConsent: false, at: clock(),
+    };
+    if (contact.name && user.name === "Hairflix customer") user.name = contact.name;
+    if (contact.name && customer.name === "Hairflix customer") customer.name = contact.name;
+    if (contact.email && !customer.email) customer.email = contact.email;
+    records[phoneKey] ||= { userId };
+    return user;
+  }
+  function loginSession(records, user, token = randomBytes(32).toString("base64url")) {
+    const session = { id: sha(token), userId: user.id, expiresAt: clock() + 7 * 86400000 };
+    records[key("sessions", session.id)] = session;
+    return { token, user: sanitizeUser(user), expiresAt: session.expiresAt };
+  }
   function capabilities() {
     return {
       storage: ready(),
+      smsVerification: sms.enabled,
+      ownerSms: sms.enabled && !!sms.ownerPhone,
       push: true,
       email: !!(env.APP_EMAIL_API_KEY && env.APP_EMAIL_FROM),
       sms: !!(
@@ -428,7 +454,7 @@ export function createPlatformApp(env = {}, deps = {}) {
       v = {
         id: id(),
         customerId,
-        client: customer.name,
+        client: u.guestBooking ? p.client : customer.name,
         barberId,
         locationId: p.locationId,
         date,
@@ -498,6 +524,8 @@ export function createPlatformApp(env = {}, deps = {}) {
     return {
       today: dayNow(clock()),
       pilot: env.APP_MODE === "pilot",
+      smsVerification: sms.enabled,
+      smsRequired: sms.required,
       locations: LOCATIONS.map((location) => ({
         ...location,
         services: rows(records, "services").flatMap((entry) => {
@@ -589,10 +617,21 @@ export function createPlatformApp(env = {}, deps = {}) {
     const { taxBps } = resolveSettings(records, "money", locationId, barberId);
     check(totalCents === appointmentPrice(services, taxBps).totalCents,
       "The price changed. Review the service before booking.", 409);
-    const customer = { id: id(), name, email, phone, notes: "", marketingConsent: false, at: clock() };
-    records[key("customers", customer.id)] = customer;
-    const visit = bookVisit(records, { id: customer.id, role: "customer", guestBooking: true }, {
-      locationId, barberId, date, start, serviceIds: ids,
+    let customerId;
+    if (sms.required) {
+      check(sms.enabled, "Text verification is temporarily unavailable.", 503);
+      const verifiedPhone = smsPhone(phone);
+      check(verifiedPhone, "Enter a valid mobile number.");
+      const verified = sms.take(records, body.challengeId, "booking", undefined, verifiedPhone);
+      customerId = verifiedCustomer(records, verified.phone, { name, email }).id;
+    } else {
+      customerId = id();
+      records[key("customers", customerId)] = {
+        id: customerId, name, email, phone, notes: "", marketingConsent: false, at: clock(),
+      };
+    }
+    const visit = bookVisit(records, { id: customerId, role: "customer", guestBooking: true }, {
+      locationId, barberId, date, start, client: name, serviceIds: ids,
     });
     const receipt = {
       id: visit.id,
@@ -2220,6 +2259,35 @@ export function createPlatformApp(env = {}, deps = {}) {
         const receipt = await transaction((records) => savePublicBooking(records, body, req.ip));
         return response(200, receipt, cors);
       }
+      if (req.method === "POST" && ["/api/platform/auth/sms/start", "/api/platform/auth/sms/check"].includes(req.path)) {
+        check(body && typeof body === "object" && !Array.isArray(body), "Enter your verification details.");
+        const { purpose, challengeId } = body;
+        const linking = purpose === "owner-link";
+        const actor = linking ? (await authenticate(req)).user : undefined;
+        if (linking) requireOwner(actor);
+        if (req.path.endsWith("/start")) return response(200, await sms.start(body, req.ip, actor), cors);
+        await sms.approve(body, actor);
+        if (purpose === "booking") return response(200, { verified: true, challengeId }, cors);
+        const outcome = await transaction((r) => {
+          const verified = sms.take(r, challengeId, purpose, actor);
+          if (purpose === "customer") return loginSession(r, verifiedCustomer(r, verified.phone));
+          check(verified.phone === sms.ownerPhone, "Owner text sign-in is unavailable.", 403);
+          if (linking) {
+            const owner = r[key("users", actor.id)];
+            check(owner?.active && owner.role === "owner", "Owner access required.", 403);
+            const previous = r[key("sms-owner", "verified")];
+            check(!previous || previous.userId === owner.id, "This owner number is already linked.", 409);
+            r[key("sms-owner", "verified")] = { userId: owner.id, phone: verified.phone };
+            owner.phone = verified.phone;
+            return { verified: true };
+          }
+          const binding = r[key("sms-owner", "verified")];
+          const owner = binding?.phone === verified.phone && r[key("users", binding.userId)];
+          check(owner?.active && owner.role === "owner", "Owner text sign-in is unavailable.", 403);
+          return loginSession(r, owner);
+        });
+        return response(200, outcome, cors);
+      }
       if (req.path === "/api/platform/auth/session" && req.method === "POST") {
         const ip = sha(req.ip || "unknown");
         await transaction((r) => {
@@ -2375,17 +2443,7 @@ export function createPlatformApp(env = {}, deps = {}) {
             );
           }
           if (u.role === "owner") ensureScottsdaleRoster(r, clock());
-          const session = {
-            id: sha(token),
-            userId: u.id,
-            expiresAt: clock() + 7 * 86400000,
-          };
-          r[key("sessions", session.id)] = session;
-          result = {
-            token,
-            user: sanitizeUser(u),
-            expiresAt: session.expiresAt,
-          };
+          result = loginSession(r, u, token);
         });
         return response(200, result, cors);
       }
