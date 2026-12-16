@@ -145,9 +145,15 @@ function Auth() {
         HAIRFLIX · THE FRESH CUT CLUB
       </Text>
       <Title
-        title="Your next great cut.\nYour shop, connected."
-        sub="Appointments, conversations and your haircut history in one place."
+        title="Staff sign-in"
       />
+      {ownerSms && (
+        <Button
+          label="Owner sign-in by text"
+          icon="phone-portrait-outline"
+          onPress={() => M("owner-sms")}
+        />
+      )}
       <View style={s.chips}>
         {[
           { id: "login", name: "Sign in" },
@@ -230,7 +236,6 @@ function Auth() {
           }).catch(() => {})
         }
       />
-      {ownerSms && <Button label="Owner sign-in by text" secondary onPress={() => M("owner-sms")} />}
       <Text style={[s.muted, { marginTop: 20 }]}>
         Customers create their own accounts. Barber and owner access requires an
         invitation or the initial private activation code.
