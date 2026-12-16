@@ -77,6 +77,24 @@ export function ensureScottsdaleRoster(records, at) {
   }
   records[marker] = { at };
 }
+const TEMPE_ROSTER_SETUP = key("migrations", "tempe-roster-v1");
+function ensureTempeRoster(records, at) {
+  if (records[TEMPE_ROSTER_SETUP]) return;
+  const tempe = rows(records, "users").filter((user) =>
+    user.role === "barber" && user.locations.includes("university"));
+  for (const name of ["Michael A.", "Abby A.", "Henry C.", "David G.", "Alex A.", "Ash A.", "Jackson B.", "Kerbyn T."]) {
+    const [first, initial] = name.toLowerCase().split(" ");
+    if (tempe.some((user) => {
+      const [given, family] = user.name.trim().toLowerCase().split(/\s+/);
+      return given === first && family?.[0] === initial[0];
+    })) continue;
+    const barber = {
+      id: id(), name, role: "barber", locations: ["university"], active: true, rosterOnly: true, at,
+    };
+    records[key("users", barber.id)] = barber;
+  }
+  records[TEMPE_ROSTER_SETUP] = { at };
+}
 export function createPlatformApp(env = {}, deps = {}) {
   const clock = deps.clock || Date.now,
     fetcher = deps.fetcher || fetch;
@@ -512,11 +530,15 @@ export function createPlatformApp(env = {}, deps = {}) {
   async function bookingRecords() {
     if (!publicBookingOpen()) return {};
     const { records } = await (await repo()).read();
-    if (env.APP_SCOTTSDALE_SETUP !== "true" || records[SCOTTSDALE_MENU_SETUP]) return records;
+    const setupScottsdale = env.APP_SCOTTSDALE_SETUP === "true" && !records[SCOTTSDALE_MENU_SETUP];
+    if (!setupScottsdale && records[TEMPE_ROSTER_SETUP]) return records;
     return transaction((draft) => {
       const at = clock();
-      ensureScottsdaleRoster(draft, at);
-      seedScottsdaleBooking(draft, at);
+      ensureTempeRoster(draft, at);
+      if (setupScottsdale) {
+        ensureScottsdaleRoster(draft, at);
+        seedScottsdaleBooking(draft, at);
+      }
       return draft;
     });
   }
@@ -528,6 +550,9 @@ export function createPlatformApp(env = {}, deps = {}) {
       smsRequired: sms.required,
       locations: LOCATIONS.map((location) => ({
         ...location,
+        barbers: rows(records, "users")
+          .filter((user) => user.active && user.role === "barber" && user.locations.includes(location.id))
+          .map(({ name }) => name),
         services: rows(records, "services").flatMap((entry) => {
           const available = publicService(records, location.id, entry.barberId, entry.id);
           if (!available) return [];

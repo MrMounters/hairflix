@@ -84,7 +84,12 @@ function shopStep() {
 function serviceStep() {
   const services = servicesAtShop();
   const barbers = new Map(services.map((item) => [item.barberId, item]));
-  if (!barbers.size) return `<p>Online booking is closed for this shop. Call <a href="tel:${shop.tel}">${shop.phone}</a> to ask about an appointment.</p>${actions("")}`;
+  const listed = catalog.locations.find((item) => item.id === shop.id)?.barbers || [];
+  const bookable = new Set(services.map(({ barber }) => barber));
+  const callToBook = listed.filter((name) => !bookable.has(name));
+  const team = callToBook.length ? `<h3 class="service-heading">${barbers.size ? "Call to book with" : "Meet the barbers"}</h3>
+    <ul class="saved-visits" aria-label="Barbers available by phone">${callToBook.map((name) => `<li>${escapeHtml(name)}</li>`).join("")}</ul>` : "";
+  if (!barbers.size) return `${team}<p>Call <a href="tel:${shop.tel}">${shop.phone}</a> to book an appointment.</p>${actions("")}`;
   return `<div class="booking-choices barber-choices" role="group" aria-label="Barbers">${Array.from(barbers, ([id, item]) =>
     button(item.barber, "barber", id, id === barberId, "", item.barberPhoto),
   ).join("")}</div>
@@ -96,7 +101,7 @@ function serviceStep() {
   ).join("")}</div>
   ${selectedServices.length ? `<p class="selection-total"><span>${selectedServices.length} ${selectedServices.length === 1 ? "service" : "services"} · ${selection().minutes} min</span>
     <strong>${usd.format(selection().totalCents / 100)}</strong></p>` : ""}
-  ${actions("Continue", selectedServices.length > 0)}`;
+  ${actions("Continue", selectedServices.length > 0)}${team}`;
 }
 function timeStep() {
   return `<label class="booking-field" for="booking-date">Date
