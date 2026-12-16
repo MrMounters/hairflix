@@ -3,191 +3,211 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { parseCustomers, contactsCsv } from "./contacts";
 import React, { useState } from "react";
-import { Text, View, Share, Alert, Platform } from "react-native";
-import { Button, Card, Field, Title, Line, Chip, s } from "./ui";
+import { Text, View, Share, Alert, Platform, Pressable, StyleSheet } from "react-native";
+import { Button, Card, Field, Title, Line, Chip, Icon, ClientAvatar, c, fonts, s } from "./ui";
 import { usePlatform, RecordData } from "./client";
 import { Picker, useSubmit, dollars, dateNow } from "./flows";
-export function Team({ onProfile }: { onProfile: (id: string) => void }) {
-  const { snapshot } = usePlatform(),
-    { state, locations } = snapshot!,
-    { send, error, busy } = useSubmit(),
-    [name, N] = useState(""),
-    [email, E] = useState(""),
-    [role, R] = useState("barber"),
-    [loc, L] = useState("scottsdale"),
-    [code, C] = useState(""),
-    [rosterId, SetRosterId] = useState("");
-  const roster = state.users.filter((item: RecordData) => item.rosterOnly);
+export function Team({ onProfile, onOpenInvite, location = "all" }: {
+  onProfile: (id: string) => void; onOpenInvite: () => void; location?: string;
+}) {
+  const { snapshot } = usePlatform();
+  const { state, locations } = snapshot!;
+  const { send, error, busy, setError } = useSubmit();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("barber");
+  const [shopId, setShopId] = useState(location === "all" ? "scottsdale" : location);
+  const [rosterId, setRosterId] = useState("");
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteExisting, setInviteExisting] = useState(false);
+  const [created, setCreated] = useState<RecordData | null>(null);
+  const [expanded, setExpanded] = useState("");
+  const [deactivating, setDeactivating] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const staff = (state.users as RecordData[]).filter((user) => user.active &&
+    ["barber", "owner"].includes(user.role));
+  const team = staff.filter((user) => location === "all" || user.locations.includes(location))
+    .sort((a, b) => Number(b.role === "owner") - Number(a.role === "owner") ||
+      a.name.localeCompare(b.name));
+  const roster = staff.filter((user) => user.rosterOnly);
+  const rosterBarber = roster.find((user) => user.id === rosterId);
+  const pending = new Set((state.invitations as RecordData[]).filter((invite) =>
+    !invite.used && invite.expiresAt > Date.now()).map((invite) => invite.barberId));
+  const locationName = (id: string) => locations.find((shop) => shop.id === id)?.name || id;
+  const locationChoices = [...locations, { id: "both", name: "Both shops" }];
+  const needsAccess = team.filter((user) => user.rosterOnly).length;
+
+  function openInvite(existingId = "") {
+    setRosterId(existingId);
+    setInviteExisting(!!existingId);
+    setName("");
+    setEmail("");
+    setRole("barber");
+    setShopId(location === "all" ? "scottsdale" : location);
+    setCreated(null);
+    setCopied(false);
+    setError("");
+    setInviteOpen(true);
+    onOpenInvite();
+  }
+
+  function createInvitation() {
+    void send("invite.create", {
+      name, email: email.trim(), role: rosterId ? "barber" : role, barberId: rosterId || undefined,
+      locations: shopId === "both" ? locations.map((shop) => shop.id) : [shopId],
+    }, setCreated);
+  }
+
+  async function shareInvitation() {
+    if (!created) return;
+    const message = `You’re invited to Hairflix. Open https://www.hairflixbarbershop.com/portal/ and choose Create account. Use ${created.email} and enter this one-time code: ${created.code}`;
+    try {
+      if (Platform.OS === "web") {
+        await navigator.clipboard.writeText(message);
+        setCopied(true);
+      } else await Share.share({ message });
+    } catch {
+      setError("Copy the invitation code above to share it.");
+    }
+  }
+
   return (
     <>
-      <Title
-        title="Your team"
-        sub="Create an invitation to give a team member sign-in access."
-      />
-      {state.users
-        .filter((x: RecordData) => x.role !== "customer")
-        .map((u: RecordData) => (
-          <Card key={u.id}>
-            <Text style={s.h2}>{u.name}</Text>
-            <Text style={s.muted}>
-              {u.role} ·{" "}
-              {u.locations
-                .map(
-                  (id: string) =>
-                    locations.find((location) => location.id === id)?.name ||
-                    id,
-                )
-                .join(", ")}{" "}
-              {u.rosterOnly && " · Sign-in pending"}
-              {u.role === "barber"
-                ? " · " +
-                  (state.settings.find(
-                    (s: RecordData) =>
-                      s.scope === "barber/" + u.id && s.group === "profile",
-                  )?.value.employment || "full-time")
-                : ""}
-            </Text>
-            {u.role === "barber" && (
-              <>
-                <Button
-                  label="Edit profile & employment"
-                  secondary
-                  onPress={() => onProfile(u.id)}
-                />
-                <Picker
-                  label="Assigned location"
-                  items={[...locations, { id: "both", name: "Both locations" }]}
-                  value={u.locations.length === 2 ? "both" : u.locations[0]}
-                  onChange={(v) =>
-                    void send("user.update", {
-                      id: u.id,
-                      locations:
-                        v === "both" ? locations.map((l) => l.id) : [v],
-                    })
-                  }
-                />
-                <Button
-                  label={
-                    u.availabilityLocked
-                      ? "Let barber edit working hours"
-                      : "Owner manages working hours"
-                  }
-                  secondary
-                  disabled={busy}
-                  onPress={() =>
-                    void send("user.update", {
-                      id: u.id,
-                      availabilityLocked: !u.availabilityLocked,
-                    })
-                  }
-                />
-                <Button
-                  label="Deactivate barber"
-                  secondary
-                  disabled={busy}
-                  onPress={() =>
-                    Alert.alert(
-                      "Deactivate barber?",
-                      "Resolve future appointments before removing their access.",
-                      [
-                        { text: "Back" },
-                        {
-                          text: "Deactivate",
-                          style: "destructive",
-                          onPress: () =>
-                            void send("user.update", {
-                              id: u.id,
-                              active: false,
-                            }),
-                        },
-                      ],
-                    )
-                  }
-                />
-              </>
-            )}
-          </Card>
-        ))}
-      <Title title="Invite staff" />
-      {!!roster.length && (
-        <Picker
-          label="Who are you inviting?"
-          items={[{ id: "", name: "New staff member" }, ...roster]}
-          value={rosterId}
-          onChange={(id) => {
-            SetRosterId(id);
-            C("");
-          }}
-        />
-      )}
-      {!rosterId && <Field label="Name" value={name} onChangeText={N} />}
-      <Field
-        label="Email"
-        value={email}
-        onChangeText={E}
-        autoCapitalize="none"
-        keyboardType="email-address"
-      />
-      {!rosterId && (
-        <>
-          <Picker
-            label="Role"
-            items={[
-              { id: "barber", name: "Barber Pro" },
-              { id: "owner", name: "Owner · full access" },
-            ]}
-            value={role}
-            onChange={R}
-          />
-          <Picker
-            label="Location"
-            items={[...locations, { id: "both", name: "Both locations" }]}
-            value={loc}
-            onChange={L}
-          />
-        </>
-      )}
-      <Button
-        label="Create invitation"
-        disabled={busy}
-        onPress={() =>
-          void send(
-            "invite.create",
-            {
-              name,
-              email,
-              role: rosterId ? "barber" : role,
-              barberId: rosterId || undefined,
-              locations: loc === "both" ? locations.map((l) => l.id) : [loc],
-            },
-            (v) => C(v.code),
-          )
-        }
-      />
-      {!!code && (
-        <Card>
-          <Text style={s.text} selectable>
-            Invitation code: {code}
-          </Text>
-          <Text style={s.muted}>
-            Valid seven days. Send privately to the invited email holder. This
-            grants the role selected above.
-          </Text>
-          <Button
-            label="Share invitation"
-            secondary
-            onPress={() =>
-              void Share.share({
-                message: `Your Hairflix staff invitation: ${code}\nCreate an account with ${email} and paste this code. Expires in seven days.`,
-              })
-            }
-          />
+      <View style={teamStyles.teamHeader}>
+        <View style={teamStyles.fill}>
+          <Text accessibilityRole="header" style={s.h1}>Your team</Text>
+          <Text style={s.muted}>{location === "all" ? "All shops" : locationName(location)} · {team.length} {team.length === 1 ? "person" : "people"}</Text>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={inviteOpen ? "Close invitation" : "Add staff"}
+          accessibilityState={{ expanded: inviteOpen }} onPress={() => {
+            if (inviteOpen) { setInviteOpen(false); setError(""); }
+            else openInvite();
+          }} style={[teamStyles.add, inviteOpen && teamStyles.close]}>
+          <Icon name={inviteOpen ? "close" : "add"} size={18} />
+          <Text style={s.buttonText}>{inviteOpen ? "Close" : "Add staff"}</Text>
+        </Pressable>
+      </View>
+
+      {inviteOpen && (
+        <Card style={teamStyles.panel}>
+          {created ? (
+            <>
+              <Text accessibilityRole="header" style={s.h2}>Invitation ready</Text>
+              <Text style={s.muted}>{created.email} · {created.role === "owner" ? "Shop owner" : "Barber"}</Text>
+              <Text selectable style={teamStyles.code}>{created.code}</Text>
+              <Text style={s.muted}>Share privately. The code expires in seven days.</Text>
+              <Button label={copied ? "Invitation copied" : Platform.OS === "web" ? "Copy invitation" : "Share invitation"}
+                icon="copy-outline" onPress={() => void shareInvitation()} />
+              <Button label="Invite someone else" secondary onPress={() => openInvite()} />
+            </>
+          ) : (
+            <>
+              <Text accessibilityRole="header" style={s.h2}>Invite staff</Text>
+              {!!roster.length && <View style={s.chips}>
+                <Chip label="New staff" selected={!inviteExisting} onPress={() => {
+                  setInviteExisting(false);
+                  setRosterId("");
+                }} />
+                <Chip label="Existing barber" selected={inviteExisting} onPress={() => setInviteExisting(true)} />
+              </View>}
+              {inviteExisting && <Picker label="Barber profile" items={roster}
+                value={rosterId} onChange={(id) => { setRosterId(id); setError(""); }} />}
+              {rosterBarber && <Text style={[s.muted, teamStyles.inviteHint]}>
+                {rosterBarber.name} · {rosterBarber.locations.map(locationName).join(" / ")}
+              </Text>}
+              {!inviteExisting && <Field label="Name" value={name} onChangeText={setName} />}
+              <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
+              {!inviteExisting && <>
+                <Picker label="Role" items={[{ id: "barber", name: "Barber" }, { id: "owner", name: "Shop owner · full access" }]}
+                  value={role} onChange={setRole} />
+                <Picker label="Assigned shop" items={locationChoices} value={shopId} onChange={setShopId} />
+              </>}
+              <Button label="Create invitation" disabled={busy || !email.trim() || (inviteExisting ? !rosterId : !name.trim())}
+                onPress={createInvitation} />
+            </>
+          )}
+          {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
         </Card>
       )}
-      {!!error && <Text style={s.error}>{error}</Text>}
+
+      <View style={[s.row, s.between, teamStyles.rosterHeader]}>
+        <Text accessibilityRole="header" style={teamStyles.heading}>Roster</Text>
+        {!!needsAccess && <Text style={s.muted}>{needsAccess} need sign-in</Text>}
+      </View>
+      <Card style={teamStyles.panel}>
+        {team.map((user, index) => {
+          const open = expanded === user.id;
+          const status = user.rosterOnly ? pending.has(user.id) ? "Invited" : "Needs sign-in" : "Has access";
+          return (
+            <View key={user.id} style={index > 0 && teamStyles.divider}>
+              <Pressable accessibilityRole="button" accessibilityLabel={user.name + ", " + status}
+                accessibilityState={{ expanded: open }} onPress={() => {
+                  setExpanded(open ? "" : user.id);
+                  setDeactivating(false);
+                  setError("");
+                }} style={({ pressed }) => [teamStyles.member, pressed && { opacity: .7 }]}>
+                <ClientAvatar name={user.name} size={40} decorative />
+                <View style={teamStyles.fill}>
+                  <Text style={teamStyles.memberName}>{user.name}</Text>
+                  <Text style={s.muted}>{user.role === "owner" ? "Shop owner" : "Barber"} · {user.locations.map(locationName).join(" / ")}</Text>
+                </View>
+                <Text style={[teamStyles.access, user.rosterOnly && teamStyles.pending]}>{status}</Text>
+                <Icon name={open ? "chevron-up" : "chevron-forward"} color={c.muted} size={16} />
+              </Pressable>
+              {open && (
+                <View style={teamStyles.details}>
+                  {!!user.email && <Line label="Email" value={user.email} />}
+                  {user.role === "barber" && <>
+                    {user.rosterOnly && <Button label="Invite to sign in" icon="mail-outline" onPress={() => openInvite(user.id)} />}
+                    <Button label="Edit profile & employment" secondary onPress={() => onProfile(user.id)} />
+                    <View style={teamStyles.assignment}>
+                      <Picker label="Assigned shop" items={locationChoices}
+                        value={user.locations.length === 2 ? "both" : user.locations[0]}
+                        onChange={(id) => {
+                          if (!busy) void send("user.update", { id: user.id, locations: id === "both" ? locations.map((shop) => shop.id) : [id] });
+                        }} />
+                    </View>
+                    <Line label="Working hours" value={user.availabilityLocked ? "Set by owner" : "Barber can edit"} />
+                    <Button label={user.availabilityLocked ? "Let barber edit hours" : "Lock hours to owner"}
+                      secondary disabled={busy}
+                      onPress={() => void send("user.update", { id: user.id, availabilityLocked: !user.availabilityLocked })} />
+                    {deactivating ? <>
+                      <Text style={[s.muted, teamStyles.inviteHint]}>Resolve future appointments before removing this barber’s access.</Text>
+                      <Button label="Confirm deactivation" disabled={busy} onPress={() =>
+                        void send("user.update", { id: user.id, active: false }, () => setExpanded(""))} />
+                      <Button label="Keep barber" secondary disabled={busy} onPress={() => setDeactivating(false)} />
+                    </> : <Button label="Deactivate barber" secondary disabled={busy} onPress={() => setDeactivating(true)} />}
+                  </>}
+                  {!inviteOpen && !!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+                </View>
+              )}
+            </View>
+          );
+        })}
+        {!team.length && <Text style={s.muted}>No staff assigned to this shop.</Text>}
+      </Card>
     </>
   );
 }
+
+const teamStyles = StyleSheet.create({
+  teamHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 21 },
+  rosterHeader: { marginBottom: 8 },
+  fill: { flex: 1, minWidth: 0 },
+  add: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 13, minHeight: 46, borderRadius: 12, backgroundColor: "#c52836" },
+  close: { backgroundColor: c.raised },
+  panel: { padding: 15, borderRadius: 22 },
+  heading: { color: c.text, fontFamily: fonts.semibold, fontSize: 18 },
+  divider: { borderTopColor: c.line, borderTopWidth: 1 },
+  member: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 59, paddingVertical: 9 },
+  memberName: { color: c.text, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20 },
+  access: { fontFamily: fonts.semibold, color: c.muted, fontSize: 11, lineHeight: 16 },
+  pending: { color: "#f1a1b0" },
+  details: { paddingBottom: 14 },
+  assignment: { marginTop: 13 },
+  inviteHint: { marginTop: 8, marginBottom: 11 },
+  code: { color: c.text, fontFamily: fonts.semibold, fontSize: 17, paddingVertical: 12, letterSpacing: .5 },
+});
 export function Customers() {
   const { snapshot, request, act } = usePlatform(),
     { state, user } = snapshot!,

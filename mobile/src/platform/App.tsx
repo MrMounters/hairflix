@@ -917,7 +917,7 @@ function AppContent() {
             : tab === "notifications"
               ? notifications()
               : tab === "team" && owner
-                ? <Team onProfile={(id) => navigate("settings", { group: "profile", scope: "barber/" + id })} />
+                ? <Team location={ownerLocation} onOpenInvite={() => scroller.current?.scrollTo({ y: 0, animated: true })} onProfile={(id) => navigate("settings", { group: "profile", scope: "barber/" + id })} />
                 : owner ? <OwnerManage open={navigate} /> : settings();
     switch (page.kind) {
       case "booking":
@@ -989,7 +989,7 @@ function AppContent() {
         return <AccountDetails />;
       case "team":
         return (
-          <Team
+          <Team location={ownerLocation} onOpenInvite={() => scroller.current?.scrollTo({ y: 0, animated: true })}
             onProfile={(id) =>
               navigate("settings", { group: "profile", scope: "barber/" + id })
             }
