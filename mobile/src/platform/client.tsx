@@ -65,6 +65,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const token = useRef(""),
     browserSession = useRef(false),
     pending = useRef<{ signature: string; id: string } | null>(null),
+    stateRequest = useRef(0),
     mounted = useRef(true),
     locked = useRef(false);
   const request = async (path: string, body?: RecordData) => {
@@ -98,8 +99,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     if (!token.current && !browserSession.current) return;
     const session = token.current;
     const cookie = browserSession.current;
+    const version = ++stateRequest.current;
     const state = await request("state");
-    if (mounted.current && session === token.current && cookie === browserSession.current)
+    if (version === stateRequest.current && mounted.current && session === token.current && cookie === browserSession.current)
       setSnapshot((current) =>
         current?.user.id === state.user.id && current!.revision > state.revision
           ? current
@@ -200,12 +202,27 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         type,
         payload,
         requestId: pending.current.id,
+      }).catch(async (failure) => {
+        if (type === "visit.cancel" && failure.status === 409) await refresh().catch(() => {});
+        throw failure;
       });
       if (type === "account.delete") {
         await credentials.clear();
         token.current = "";
         browserSession.current = false;
         setSnapshot(null);
+      } else if (type === "visit.cancel") {
+        const saved = result.result;
+        stateRequest.current++;
+        setSnapshot((current) => current && {
+          ...current,
+          state: {
+            ...current.state,
+            visits: current.state.visits.map((visit: RecordData) =>
+              visit.id === saved.id && visit.revision <= saved.revision ? { ...visit, ...saved } : visit),
+          },
+        });
+        await refresh().catch(() => {});
       } else await refresh();
       pending.current = null;
       return result.result;

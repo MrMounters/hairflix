@@ -2413,6 +2413,14 @@ export function createPlatformApp(env = {}, deps = {}) {
           throw new PlatformError(400, "Invalid JSON.");
         }
       }
+      if (req.path === "/api/platform/public-booking/status" && req.method === "POST") {
+        check(validBookingKey(body?.booking), "Appointment not found.", 404);
+        const { records } = await (await repo()).read();
+        const receipt = records[key("web-booking", sha(body.booking))]?.receipt;
+        const visit = receipt && records[key("visits", receipt.id)];
+        check(visit, "Appointment not found.", 404);
+        return response(200, { cancelled: visit.status === "cancelled" }, cors);
+      }
       if (req.path === "/api/platform/public-booking" && req.method === "POST") {
         check(body && typeof body === "object" && !Array.isArray(body), "Enter valid booking details.");
         const { receipt, cookie } = await transaction((records) =>

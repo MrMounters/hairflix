@@ -173,6 +173,11 @@ function recap(item, barberPhoto) {
   </div>`;
 }
 function confirmation() {
+  if (receipt.cancelled) return `<div class="confirmation-header">
+    <h2 tabindex="-1">Appointment cancelled</h2>
+    <p>This time is no longer reserved.</p>
+    <a class="button" href="/book.html">Book a new appointment</a>
+  </div>`;
   const sparks = [
     [-64, -24, -75], [-42, -55, -40], [-12, -65, 12], [29, -61, 35],
     [58, -42, 74], [69, -8, 96], [56, 28, 142], [-60, 22, -115],
@@ -360,6 +365,18 @@ async function loadTimes(focus = false) {
     }
   }
 }
+async function refreshConfirmation() {
+  if (!receipt || receipt.cancelled || !request?.id) return;
+  const { cancelled } = await api("", { booking: request.id }, { path: "public-booking/status" }).catch(() => ({}));
+  if (cancelled && !receipt.cancelled) {
+    receipt.cancelled = true;
+    render();
+  }
+}
+window.addEventListener("pageshow", refreshConfirmation);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void refreshConfirmation();
+});
 panel.addEventListener("click", async (event) => {
   const control = event.target.closest("[data-action]");
   if (!control || submitting) return;

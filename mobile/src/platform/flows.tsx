@@ -5,7 +5,6 @@ import {
   Switch,
   Image,
   Alert,
-  Platform,
   Pressable,
   StyleSheet,
 } from "react-native";
@@ -717,7 +716,8 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
     [notes, N] = useState(v?.customerNotes || ""),
     [shared, H] = useState(!!v?.shareNotesWithBarber),
     [bid, B] = useState(v?.barberId || ""),
-    [rescheduling, setRescheduling] = useState(false);
+    [rescheduling, setRescheduling] = useState(false),
+    [confirmingCancel, setConfirmingCancel] = useState(false);
   if (!v) return <Text style={s.muted}>This appointment is unavailable.</Text>;
   const staff = user.role !== "customer";
   const action = (type: string, p: RecordData = {}) =>
@@ -730,19 +730,6 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
     hour: "numeric", minute: "2-digit",
   }).format(new Date(startAt));
   const canReschedule = staff || (v.policy.allowReschedule && Date.now() <= startAt - v.policy.rescheduleHours * 3600000);
-  function confirmCancel() {
-    const message = Date.now() > deadline
-      ? "You’re inside the cancellation notice window. The shop’s saved cancellation terms apply."
-      : "Cancel this appointment?";
-    if (!staff && Platform.OS === "web") {
-      if (window.confirm(message)) action("cancel");
-      return;
-    }
-    Alert.alert("Cancel appointment?", message, [
-      { text: "Keep appointment" },
-      { text: "Cancel appointment", style: "destructive", onPress: () => action("cancel") },
-    ]);
-  }
   return (
     <>
       <Title
@@ -751,6 +738,12 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
           ? `${v.date} · ${clockTime(v.start)} · ${v.status.replaceAll("_", " ")}`
           : [visitWhen, v.barberName && "With " + v.barberName, locations.find((location) => location.id === v.locationId)?.name].filter(Boolean).join(" · ")}
       />
+      {v.status === "cancelled" && (
+        <Card>
+          <Text accessibilityRole="alert" style={s.h2}>Appointment cancelled</Text>
+          <Text style={s.muted}>{visitWhen}</Text>
+        </Card>
+      )}
       <Card>
         {v.services.map((x: RecordData, i: number) => (
           <Line
@@ -769,7 +762,7 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
         <Line label="Tip" value={dollars(v.tipCents)} />
         <Line label="Total" value={dollars(v.totalCents)} strong />
         {(staff || v.status === "completed") && <Line label="Approval" value={v.approvalStatus.replaceAll("_", " ")} />}
-        <Line label="Payment" value={staff ? v.paymentStatus : v.paymentStatus === "paid" ? "Paid" : "Pay at the shop"} />
+        <Line label="Payment" value={v.paymentStatus === "paid" ? "Paid" : v.status === "cancelled" ? "No payment recorded" : staff ? v.paymentStatus : "Pay at the shop"} />
         {v.source === "pilot" && (
           <Text style={s.muted}>Test appointment</Text>
         )}
@@ -836,12 +829,23 @@ export function VisitScreen({ id, done }: { id: string; done: () => void }) {
               />
             </>
           )}
-          <Button
-            label="Cancel appointment"
-            secondary
-            disabled={busy}
-            onPress={confirmCancel}
-          />
+          {confirmingCancel ? (
+            <Card>
+              <Text accessibilityRole="header" style={s.h2}>Cancel this appointment?</Text>
+              <Text style={s.text}>{visitWhen}</Text>
+              {Date.now() > deadline && (
+                <Text style={s.muted}>You’re inside the shop’s cancellation notice window.</Text>
+              )}
+              <Button label={busy ? "Cancelling…" : "Yes, cancel appointment"} disabled={busy}
+                onPress={() => void send("visit.cancel", { id: v.id, revision: v.revision }, () => setConfirmingCancel(false))} />
+              <Button label="Keep appointment" secondary disabled={busy} onPress={() => {
+                setError("");
+                setConfirmingCancel(false);
+              }} />
+            </Card>
+          ) : (
+            <Button label="Cancel appointment" secondary disabled={busy} onPress={() => setConfirmingCancel(true)} />
+          )}
           <Text style={s.muted}>
             {hours
               ? `${hours} hours left before the cancellation notice deadline.`
