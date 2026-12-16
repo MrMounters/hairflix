@@ -1,4 +1,16 @@
-import { locations as shops, directions, maps } from "./data.js";
+import { locations as shops, directions, maps, icon } from "./data.js?v=service-icons";
+
+const serviceIcons = [
+  [/wax/i, "wax"],
+  [/brow/i, "brow"],
+  [/beard/i, "beard"],
+  [/facial|hydra/i, "facial"],
+  [/shave|line[ -]*up/i, "razor"],
+  [/perm|curl/i, "curl"],
+  [/colou?r|dye/i, "color"],
+  [/blow[ -]*out/i, "dryer"],
+  [/fade/i, "fade"],
+];
 
 const panel = document.querySelector("#booking-panel");
 const aside = document.querySelector("#booking-aside");
@@ -68,9 +80,10 @@ function chooseShop(id) {
   date = undefined;
   start = undefined;
 }
-function button(label, type, value, selected, detail = "", photo = "") {
+function button(label, type, value, selected, detail = "", { photo, serviceIcon } = {}) {
   return `<button class="booking-choice" type="button" data-action="${type}" data-value="${escapeHtml(value)}"${selected === undefined ? "" : ` aria-pressed="${selected}"`}>
     ${photo ? `<img class="choice-photo" src="${escapeHtml(photo)}" alt="" width="104" height="104">` : type === "barber" ? `<span class="choice-initials" aria-hidden="true">${escapeHtml(label.split(/\s+/).map((part) => part[0]).slice(0, 2).join(""))}</span>` : ""}
+    ${serviceIcon ? icon(serviceIcon, "icon choice-service-icon") : ""}
     <div><strong>${escapeHtml(label)}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</div>
   </button>`;
 }
@@ -83,7 +96,7 @@ function actions(next, ready = true) {
 function shopStep() {
   return `<div class="booking-choices" role="group" aria-label="Locations">${shops.map((item) =>
     button(item.id === "university" ? "University · Tempe" : item.label,
-      "shop", item.id, item.id === shop?.id, item.address, "/assets/" + item.photo),
+      "shop", item.id, item.id === shop?.id, item.address, { photo: "/assets/" + item.photo }),
   ).join("")}</div>${actions("Continue", !!shop)}`;
 }
 function barberStep() {
@@ -95,7 +108,7 @@ function barberStep() {
   }
   const available = services.has(barberId);
   return `<div class="booking-choices barber-choices" role="group" aria-label="Barbers">${Array.from(barbers, ([id, item]) =>
-    button(item.name, "barber", id, id === barberId, "", item.photo),
+    button(item.name, "barber", id, id === barberId, "", { photo: item.photo }),
   ).join("")}</div>
   ${!barbers.size ? "<p>Online booking is unavailable for this shop.</p>" :
     barberId && !available ? "<p>No online services are available for this barber. Choose another barber.</p>" : ""}
@@ -107,7 +120,8 @@ function serviceStep() {
   <div class="booking-choices service-choices" role="group" aria-label="Services">${servicesAtShop()
     .filter((item) => item.barberId === barberId).map((item) =>
       button(item.name, "service", item.id, selectedServices.some((selected) => selected.id === item.id),
-        `${item.minutes} min · ${usd.format(item.totalCents / 100)}`),
+        `${item.minutes} min · ${usd.format(item.totalCents / 100)}`,
+        { serviceIcon: serviceIcons.find(([pattern]) => pattern.test(item.name))?.[1] || "scissors" }),
     ).join("")}</div>
   ${selectedServices.length ? `<p class="selection-total"><span>${selectedServices.length} ${selectedServices.length === 1 ? "service" : "services"} · ${summary.minutes} min</span>
     <strong>${usd.format(summary.totalCents / 100)}</strong></p>` : ""}

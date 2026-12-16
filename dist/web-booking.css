@@ -128,7 +128,18 @@
 }
 .choice-photo[src$="/lara-scottsdale.png"] { object-position: 88% center; }
 
-.service-choices .booking-choice { position: relative; padding-right: 2.15rem; }
+.service-choices .booking-choice {
+  position: relative;
+  display: grid;
+  gap: .4rem;
+  align-content: start;
+}
+.service-choices .choice-service-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: .1rem;
+  color: #8c2431;
+}
 .service-choices .booking-choice::before {
   content: "";
   position: absolute;
