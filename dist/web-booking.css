@@ -332,3 +332,100 @@
 .booking-content .booking-progress[hidden] { display: none; }
 
 .booking-choice .choice-initials { display: grid; place-items: center; flex: 0 0 2rem; height: 2rem; margin: 0; border-radius: 50%; background: #e8ded4; color: #482d24; font-weight: 600; }
+
+.booking-progress { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.booking-choices.time-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
+.booking-time .time-choices .booking-choice {
+  min-height: 44px;
+  padding: .32rem .13rem;
+  font-size: .88rem;
+}
+.date-control {
+  display: grid;
+  grid-template-columns: 1.65rem minmax(0, 1fr) 1.65rem;
+  gap: .25rem;
+  align-items: stretch;
+}
+.date-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: .2rem;
+}
+.date-strip button, .time-period button, .week-arrow {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid #b5aba0;
+  border-radius: .4rem;
+  cursor: pointer;
+  background: #faf7f0;
+}
+.date-strip button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 49px;
+  padding: .22rem 0;
+  line-height: 1.23;
+}
+.date-strip button span { font-size: .7rem; }
+.date-strip [aria-pressed="true"], .time-period [aria-pressed="true"] {
+  color: var(--paper);
+  background: #8c2431;
+  border-color: #8c2431;
+}
+.week-arrow { display: grid; place-items: center; padding: 0; }
+.week-arrow::before {
+  content: "";
+  display: block;
+  width: .4rem;
+  height: .4rem;
+  border: solid currentColor;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+.week-arrow.previous::before { transform: rotate(-135deg); }
+.week-arrow:disabled { opacity: .45; cursor: default; }
+.timing-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .3rem .75rem;
+  margin: 1rem 0 .45rem;
+}
+.timing-heading h3 { font-size: 1.5rem; }
+.timing-heading span { font-size: .82rem; color: #574d46; }
+.time-period { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: .4rem; }
+.time-period button { min-height: 44px; font-size: .83rem; }
+.confirmation-account {
+  display: grid;
+  gap: .7rem;
+  padding: 1rem;
+  margin-top: 1.15rem;
+  border: 1px solid #b5aba0;
+  border-radius: .5rem;
+  background: #faf7f0;
+}
+.confirmation-account h3 { font-size: 1.55rem; margin-bottom: .2rem; }
+.confirmation-account p { font-size: .875rem; color: #574d46; }
+.confirmation-account .button {
+  justify-content: center;
+  min-height: 46px;
+  padding: .55rem .8rem;
+  border-radius: .35rem;
+  font-size: .88rem;
+  text-align: center;
+  background: var(--ink);
+}
+.confirmation-account .button:hover { background: #39302c; }
+@media (max-width: 760px) {
+  .booking-content:has(.booking-time) > h1 {
+    font-size: 2.25rem;
+  }
+  .booking-content:has(.booking-time) .booking-progress { margin: .75rem 0 1rem; }
+  .booking-layout:has(.booking-time) .booking-aside { display: none; }
+}
+@media (max-width: 380px) {
+  .date-control { grid-template-columns: 1.25rem minmax(0, 1fr) 1.25rem; gap: .2rem; }
+  .date-strip button span { font-size: .62rem; }
+}

@@ -919,8 +919,17 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
   assert.equal((await verify(challenge, "booking", undefined, "123456")).status, 400);
   assert.equal((await verify(challenge, "booking")).verified, true);
   assert.equal((await f.req("public-booking", { ...appointment, challengeId: challenge.challengeId, phone: ownerPhone })).status, 403);
-  const booked = await f.req("public-booking", { ...appointment, challengeId: challenge.challengeId });
+  const handoff = "5fa69bda-1472-4bef-902c-19c2edd45d36";
+  const booked = await f.req("public-booking", {
+    ...appointment, challengeId: challenge.challengeId, accountHandoff: handoff,
+  });
   assert.equal(booked.status, 200);
+  assert.equal(booked.accountReady, true);
+  assert.equal((await f.req("auth/booking-account", { handoff: appointment.requestId })).status, 401);
+  const newAccount = await f.req("auth/booking-account", { handoff });
+  assert.equal(newAccount.user.role, "customer");
+  assert.equal((await f.req("auth/booking-account", { handoff })).status, 401);
+  assert.equal((await f.req("state", null, newAccount.token)).state.visits[0].id, booked.id);
   assert.equal((await f.req("public-booking", appointment)).id, booked.id);
   assert.equal((await f.req("public-booking", { ...appointment, start: 690,
     requestId: "b4d725c9-2ed3-46fb-b4d3-45f86976ceb9", challengeId: challenge.challengeId })).status, 403);
@@ -961,4 +970,25 @@ test("incomplete Twilio setup leaves public booking available", async (t) => {
     date: "2026-11-25", start: 600, totalCents: dan.totalCents,
   });
   assert.equal(booking.status, 200);
+});
+
+test("Tempe online setup uses the approved menu and shop hours for the eight barbers", async (t) => {
+  const f = await fixture(t, { APP_TEMPE_SETUP: "true" });
+  const a = await f.req("public-booking");
+  const tempe = a.locations.find((item) => item.id === "university");
+  const expected = ["Michael A.", "Abby A.", "Henry C.", "David G.", "Alex A.", "Ash A.", "Jackson B.", "Kerbyn T."];
+  assert.deepEqual(tempe.barbers.filter((name) => expected.includes(name)), expected);
+  assert.equal(tempe.services.length, 64);
+  const haircut = tempe.services.find((item) => item.barber === "Abby A." && item.name === "Regular haircut");
+  assert.equal(haircut.totalCents, 3300);
+  assert.equal(haircut.minutes, 30);
+  const query = new URLSearchParams({
+    locationId: "university", barberId: haircut.barberId, serviceId: haircut.id, date: "2026-11-25",
+  });
+  const { starts } = await f.req("public-booking?" + query);
+  assert.equal(starts[0], 450);
+  assert.equal(starts.at(-1), 1290);
+  f.restart();
+  const reopened = await f.req("public-booking");
+  assert.equal(reopened.locations.find((item) => item.id === "university").services.length, 64);
 });

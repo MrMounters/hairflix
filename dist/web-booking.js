@@ -4,7 +4,9 @@ const panel = document.querySelector("#booking-panel");
 const aside = document.querySelector("#booking-aside");
 const progress = [...document.querySelectorAll(".booking-progress li")];
 const endpoint = "/api/platform/";
-const labels = ["Choose a shop", "Choose a barber and service", "Pick a time", "Your details"];
+const labels = ["Choose a shop", "Choose a barber", "Choose services", "Choose a time", "Your details"];
+const TIME_STEP = 3;
+const DETAILS_STEP = 4;
 const params = new URLSearchParams(location.search);
 const requestedShop = params.get("location");
 const accountView = params.get("signin") === "1";
@@ -26,6 +28,7 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character
 const contact = { name: "", email: "", phone: "" };
 let catalog, shop, barberId, date, start, receipt;
 let selectedServices = [];
+let weekStart, timePeriod;
 let step = 0, loading = false, submitting = false;
 let times = [], issue = "", request = null, slotRequest = 0;
 
@@ -58,7 +61,7 @@ function selection() {
 }
 function chooseShop(id) {
   shop = shops.find((item) => item.id === id);
-  barberId = servicesAtShop()[0]?.barberId || catalog.locations.find((item) => item.id === id)?.barberProfiles?.[0]?.id;
+  barberId = undefined;
   selectedServices = [];
   date = undefined;
   start = undefined;
@@ -71,7 +74,7 @@ function button(label, type, value, selected, detail = "", photo = "") {
 }
 function actions(next, ready = true) {
   return `<div class="booking-actions">
-    ${next ? `<button type="${step === 3 ? "submit" : "button"}" class="button" ${step === 3 ? "" : 'data-action="next"'} ${ready ? "" : "disabled"}>${next}</button>` : ""}
+    ${next ? `<button type="${step === DETAILS_STEP ? "submit" : "button"}" class="button" ${step === DETAILS_STEP ? "" : 'data-action="next"'} ${ready ? "" : "disabled"}>${next}</button>` : ""}
     ${step > 0 ? '<button type="button" class="booking-back" data-action="back">Back</button>' : ""}
   </div>`;
 }
@@ -81,38 +84,60 @@ function shopStep() {
       "shop", item.id, item.id === shop?.id, item.address, "/assets/" + item.photo),
   ).join("")}</div>${actions("Continue", !!shop)}`;
 }
-function serviceStep() {
-  const services = servicesAtShop();
-  const barbers = new Map(services.map((item) => [item.barberId, item]));
-  for (const { id, name } of catalog.locations.find((location) => location.id === shop.id)?.barberProfiles || []) {
-    if (!barbers.has(id)) barbers.set(id, { barber: name });
+function barberStep() {
+  const services = new Map(servicesAtShop().map((item) => [item.barberId, item]));
+  const profiles = catalog.locations.find((location) => location.id === shop.id)?.barberProfiles || [];
+  const barbers = new Map(profiles.map(({ id, name }) => [id, { name, photo: services.get(id)?.barberPhoto }]));
+  for (const [id, service] of services) {
+    if (!barbers.has(id)) barbers.set(id, { name: service.barber, photo: service.barberPhoto });
   }
-  const picker = `<div class="booking-choices barber-choices" role="group" aria-label="Barbers">${Array.from(barbers, ([id, item]) =>
-    button(item.barber, "barber", id, id === barberId, "", item.barberPhoto),
-  ).join("")}</div>`;
-  if (!services.some((item) => item.barberId === barberId)) {
-    const name = barbers.get(barberId)?.barber;
-    return `${picker}<p>Call <a href="tel:${shop.tel}">${shop.phone}</a> to book ${name ? "with " + escapeHtml(name) : "an appointment"}.</p>${actions("")}`;
-  }
-  return `${picker}
-  <h3 class="service-heading">Services</h3>
-  <p class="booking-meta">Select one or more services for this visit.</p>
-  <div class="booking-choices service-choices" role="group" aria-label="Services">${services.filter((item) => item.barberId === barberId).map((item) =>
-    button(item.name, "service", item.id, selectedServices.some((selected) => selected.id === item.id),
-      `${item.minutes} min · ${usd.format(item.totalCents / 100)}`),
+  const available = services.has(barberId);
+  return `<div class="booking-choices barber-choices" role="group" aria-label="Barbers">${Array.from(barbers, ([id, item]) =>
+    button(item.name, "barber", id, id === barberId, "", item.photo),
   ).join("")}</div>
-  ${selectedServices.length ? `<p class="selection-total"><span>${selectedServices.length} ${selectedServices.length === 1 ? "service" : "services"} · ${selection().minutes} min</span>
-    <strong>${usd.format(selection().totalCents / 100)}</strong></p>` : ""}
+  ${!barbers.size ? "<p>Online booking is unavailable for this shop.</p>" :
+    barberId && !available ? "<p>No online services are available for this barber. Choose another barber.</p>" : ""}
+  ${actions("Continue", available)}`;
+}
+function serviceStep() {
+  const summary = selection();
+  return `<p class="booking-meta">Select one or more services for this visit.</p>
+  <div class="booking-choices service-choices" role="group" aria-label="Services">${servicesAtShop()
+    .filter((item) => item.barberId === barberId).map((item) =>
+      button(item.name, "service", item.id, selectedServices.some((selected) => selected.id === item.id),
+        `${item.minutes} min · ${usd.format(item.totalCents / 100)}`),
+    ).join("")}</div>
+  ${selectedServices.length ? `<p class="selection-total"><span>${selectedServices.length} ${selectedServices.length === 1 ? "service" : "services"} · ${summary.minutes} min</span>
+    <strong>${usd.format(summary.totalCents / 100)}</strong></p>` : ""}
   ${actions("Continue", selectedServices.length > 0)}`;
 }
+const offsetDate = (value, days) => new Date(Date.parse(value + "T12:00:00Z") + days * 86400000).toISOString().slice(0, 10);
+const weekdays = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
+const periodOf = (minutes) => minutes < 720 ? "Morning" : minutes < 1020 ? "Afternoon" : "Evening";
 function timeStep() {
-  return `<label class="booking-field" for="booking-date">Date
-    <input id="booking-date" type="date" value="${date || ""}" min="${catalog.today}" max="${escapeHtml(selection().lastDate)}">
-  </label>
-  <p class="booking-meta">Times shown in Arizona time.</p>
+  const maxDate = selection().lastDate;
+  const week = Array.from({ length: 7 }, (_, index) => offsetDate(weekStart, index))
+    .filter((day) => day <= maxDate);
+  const prior = offsetDate(weekStart, -7);
+  const next = offsetDate(weekStart, 7);
+  const periods = [...new Set(times.map(periodOf))];
+  const visible = periods.length > 1 ? times.filter((time) => periodOf(time) === timePeriod) : times;
+  return `<div class="date-control">
+    <button type="button" class="week-arrow previous" aria-label="Previous week" data-action="week" data-value="${prior < catalog.today ? catalog.today : prior}" ${weekStart <= catalog.today ? "disabled" : ""}></button>
+    <div class="date-strip" role="group" aria-label="Appointment date">${week.map((day) =>
+      `<button type="button" data-action="date" data-value="${day}" aria-pressed="${day === date}" aria-label="${dateLabel(day)}">
+        <span>${weekdays.format(new Date(day + "T12:00:00Z"))}</span><strong>${Number(day.slice(-2))}</strong>
+      </button>`,
+    ).join("")}</div>
+    <button type="button" class="week-arrow" aria-label="Next week" data-action="week" data-value="${next}" ${next > maxDate ? "disabled" : ""}></button>
+  </div>
+  <div class="timing-heading"><h3>${dateLabel(date)}</h3><span>Arizona time</span></div>
   ${loading ? '<p role="status">Checking times…</p>' : ""}
-  ${!loading && !!date && !times.length && !issue ? '<p>No times are open that day. Try another date.</p>' : ""}
-  ${times.length ? `<div class="booking-choices time-choices" role="group" aria-label="Available times">${times.map((time) =>
+  ${!loading && !times.length && !issue ? '<p>No times are open that day. Try another date.</p>' : ""}
+  ${periods.length > 1 ? `<div class="time-period" role="group" aria-label="Time of day">${periods.map((period) =>
+    `<button type="button" data-action="period" data-value="${period}" aria-pressed="${period === timePeriod}">${period}</button>`,
+  ).join("")}</div>` : ""}
+  ${visible.length ? `<div class="booking-choices time-choices" role="group" aria-label="Available times">${visible.map((time) =>
     button(timeLabel(time), "time", time, start === time),
   ).join("")}</div>` : ""}
   ${actions("Continue", start !== undefined && !loading)}`;
@@ -159,6 +184,10 @@ function confirmation() {
         </a>`,
       ).join("")}
     </div>
+  </div>
+  <div class="confirmation-account">
+    <div><h3>Hairflix Rewards</h3><p>See past visits and track available shop credit in your account.</p></div>
+    <a class="button" href="/account/" data-action="customer-app">${receipt.accountReady ? "Take me to my new account" : "Open my Hairflix account"}</a>
   </div>
   <p class="confirmation-contact booking-meta">Need to make a change? Call <a href="tel:${shop.tel}">${shop.phone}</a>.</p>`;
 }
@@ -243,12 +272,13 @@ function render(focusHeading = false) {
   }
   document.querySelector("#booking-mode").hidden = !catalog?.pilot;
   panel.classList.toggle("booking-confirmed", !!receipt);
+  panel.classList.toggle("booking-time", !receipt && step === TIME_STEP);
   if (receipt) {
     panel.innerHTML = confirmation();
   } else {
-    const heading = step === 1 && !servicesAtShop().length ? "Choose a barber" : labels[step];
+    const heading = labels[step];
     panel.innerHTML = `<h2 tabindex="-1">${heading}</h2><p role="alert" id="booking-error">${escapeHtml(issue)}</p>
-      ${[shopStep, serviceStep, timeStep, detailsStep][step]()}`;
+      ${[shopStep, barberStep, serviceStep, timeStep, detailsStep][step]()}`;
   }
   aside.hidden = !shop;
   if (shop) {
@@ -274,12 +304,8 @@ async function loadTimes(focus = false) {
   times = [];
   start = undefined;
   issue = "";
-  if (!date) {
-    loading = false;
-    render(focus);
-    if (!focus) panel.querySelector("#booking-date").focus();
-    return;
-  }
+  date ||= catalog.today;
+  weekStart ||= date;
   loading = true;
   render(focus);
   try {
@@ -287,17 +313,23 @@ async function loadTimes(focus = false) {
       date, locationId: shop.id, barberId, serviceIds: JSON.stringify(selectedServices.map(({ id }) => id)),
     });
     const data = await api("?" + query);
-    if (index === slotRequest) times = data.starts;
+    if (index === slotRequest) {
+      times = data.starts;
+      timePeriod = periodOf(times[0]);
+    }
   } catch (error) {
     if (index === slotRequest) issue = error.message || "Couldn’t load times. Try another date.";
   } finally {
     if (index === slotRequest) {
       loading = false;
-      if (step === 2) {
-        const restoreHeading = document.activeElement === panel.querySelector("h2");
+      if (step === TIME_STEP) {
+        const focused = document.activeElement;
+        const hadHeading = focused === panel.querySelector("h2");
+        const focusedAction = focused?.dataset?.action;
         render();
-        if (restoreHeading) panel.querySelector("h2").focus({ preventScroll: true });
-        else if (!focus) panel.querySelector("#booking-date").focus({ preventScroll: true });
+        if (hadHeading) panel.querySelector("h2").focus({ preventScroll: true });
+        else if (focusedAction === "date" || focusedAction === "week")
+          panel.querySelector('[data-action="date"][aria-pressed="true"]')?.focus({ preventScroll: true });
       }
     }
   }
@@ -307,6 +339,17 @@ panel.addEventListener("click", async (event) => {
   if (!control || submitting) return;
   const { action, value } = control.dataset;
   issue = "";
+  if (action === "customer-app") {
+    if (receipt?.accountReady && request?.handoff) {
+      try {
+        sessionStorage.setItem("hairflix.booking-account", request.handoff);
+        request.handoff = undefined;
+      } catch {
+        // The account page still supports text sign-in when browser storage is unavailable.
+      }
+    }
+    return;
+  }
   if (action === "sign-out") {
     const token = sessionStorage.getItem(accountKey);
     sessionStorage.removeItem(accountKey);
@@ -347,11 +390,22 @@ panel.addEventListener("click", async (event) => {
     date = undefined;
     start = undefined;
   }
+  if (action === "date" || action === "week") {
+    date = value;
+    if (action === "week") weekStart = value;
+    void loadTimes();
+    panel.querySelector('[data-action="date"][aria-pressed="true"]')?.focus({ preventScroll: true });
+    return;
+  }
+  if (action === "period") {
+    if (value !== timePeriod) start = undefined;
+    timePeriod = value;
+  }
   if (action === "time") start = Number(value);
   if (action === "back" || action === "next") {
     step += action === "back" ? -1 : 1;
-    if (step === 2) {
-      date ||= catalog.today;
+    if (step === TIME_STEP && start === undefined) {
+      if (date === undefined) weekStart = undefined;
       void loadTimes(true);
     } else render(true);
     return;
@@ -361,12 +415,6 @@ panel.addEventListener("click", async (event) => {
     item.dataset.action === action && item.dataset.value === value,
   )?.focus({ preventScroll: true });
 });
-panel.addEventListener("change", (event) => {
-  if (event.target.id === "booking-date") {
-    date = event.target.value;
-    void loadTimes();
-  }
-});
 panel.addEventListener("input", (event) => {
   if (event.target.form?.id === "booking-form" && Object.hasOwn(contact, event.target.name)) {
     contact[event.target.name] = event.target.value;
@@ -374,7 +422,7 @@ panel.addEventListener("input", (event) => {
 });
 panel.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (submitting || receipt || (!accountView && step !== 3) ||
+  if (submitting || receipt || (!accountView && step !== DETAILS_STEP) ||
     !["account-form", "booking-form"].includes(event.target.id)) return;
   const fields = Object.fromEntries(new FormData(event.target));
   issue = "";
@@ -410,9 +458,9 @@ panel.addEventListener("submit", async (event) => {
         serviceIds: selectedServices.map(({ id }) => id), totalCents: selection().totalCents,
       };
       const signature = JSON.stringify(details);
-      if (request?.signature !== signature) request = { signature, id: crypto.randomUUID() };
+      if (request?.signature !== signature) request = { signature, id: crypto.randomUUID(), handoff: crypto.randomUUID() };
       receipt = await api("", {
-        ...details, requestId: request.id, challengeId: bookingChallenge?.challengeId,
+        ...details, requestId: request.id, challengeId: bookingChallenge?.challengeId, accountHandoff: request.handoff,
       });
     }
   } catch (error) {

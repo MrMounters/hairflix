@@ -1,3 +1,4 @@
+import { copyFileSync, mkdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -24,3 +25,6 @@ run(
     },
   },
 );
+
+mkdirSync(root + "dist/account", { recursive: true });
+copyFileSync(root + "dist/portal/index.html", root + "dist/account/index.html");

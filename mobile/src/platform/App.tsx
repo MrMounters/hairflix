@@ -29,7 +29,7 @@ import {
   c,
   s,
 } from "./ui";
-import { PlatformProvider, usePlatform, RecordData } from "./client";
+import { customerWeb, PlatformProvider, usePlatform, RecordData } from "./client";
 import { SettingsEditor, groupNames } from "./settings";
 import {
   BookingForm,
@@ -46,10 +46,12 @@ import {
 } from "./flows";
 import { Team, Customers, Reports, Growth } from "./admin";
 import { StaffCalendar, BlockDetails } from "./calendar";
-function OwnerPhoneVerification({
+function PhoneVerification({
+  customer,
   linking,
   done,
 }: {
+  customer?: boolean;
   linking?: boolean;
   done: (phone: string) => void;
 }) {
@@ -59,7 +61,7 @@ function OwnerPhoneVerification({
   const [challengeId, setChallengeId] = useState("");
   const [issue, setIssue] = useState("");
   const [working, setWorking] = useState(false);
-  const purpose = linking ? "owner-link" : "owner-login";
+  const purpose = customer ? "customer" : linking ? "owner-link" : "owner-login";
   async function submit() {
     setWorking(true);
     setIssue("");
@@ -81,8 +83,8 @@ function OwnerPhoneVerification({
   }
   return (
     <>
-      <Title title={linking ? "Verify owner mobile number" : "Owner text sign-in"} />
-      <Field label="Owner mobile number" value={phone} onChangeText={setPhone}
+      <Title title={customer ? "Sign in to Hairflix" : linking ? "Verify owner mobile number" : "Owner text sign-in"} />
+      <Field label={customer ? "Mobile number" : "Owner mobile number"} value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel" editable={!challengeId && !working} />
       {challengeId ? (
         <Field label="Text code" value={code} onChangeText={setCode}
@@ -110,9 +112,17 @@ function Auth() {
   useEffect(() => {
     if (configured) void request("config").then((result) => setOwnerSms(result.ownerSms)).catch(() => {});
   }, [configured]);
+  if (customerWeb) return (
+    <View style={{ maxWidth: 500, width: "100%", alignSelf: "center" }}>
+      <Text style={[s.caption, { marginTop: 30 }]}>HAIRFLIX BARBERSHOP</Text>
+      {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+      <PhoneVerification customer done={() => {}} />
+      <Button label="Back to booking" secondary onPress={() => window.location.assign("/book.html")} />
+    </View>
+  );
   if (mode === "owner-sms") return (
     <View style={{ maxWidth: 500, width: "100%", alignSelf: "center" }}>
-      <OwnerPhoneVerification done={() => {}} />
+      <PhoneVerification done={() => {}} />
       <Button label="Back to staff sign-in" secondary onPress={() => M("login")} />
     </View>
   );
@@ -230,7 +240,7 @@ function AccountDetails() {
     [ownerVerified, setOwnerVerified] = useState(false);
   if (verifyingOwner) return (
     <>
-      <OwnerPhoneVerification linking done={(verifiedPhone) => {
+      <PhoneVerification linking done={(verifiedPhone) => {
         P(verifiedPhone);
         setVerifyingOwner(false);
         setOwnerVerified(true);
@@ -431,11 +441,54 @@ function AppContent() {
             label={`${notificationCount} unread updates`}
             onPress={() => T("notifications")}
           />
-          <Chip label="New booking" onPress={() => navigate("booking")} />
+          <Chip label="New booking" onPress={() => customerWeb ? window.location.assign("/book.html") : navigate("booking")} />
           {staff && <Chip label="Time off" onPress={() => navigate("block")} />}
         </View>
         {attention.length > 0 && <Title title="Needs attention" />}
         {attention.map(visitCard)}
+        <Title title="Coming up" />
+        {state.visits
+          .filter(
+            (v: RecordData) => v.date >= dateNow() && v.status === "booked",
+          )
+          .sort((a: RecordData, b: RecordData) =>
+            (a.date + a.start).localeCompare(b.date + b.start),
+          )
+          .slice(0, 6)
+          .map(visitCard)}
+        {!state.visits.length && (
+          <Card>
+            <Text style={s.muted}>
+              No appointments yet. Staff can configure services and availability
+              before creating a booking.
+            </Text>
+          </Card>
+        )}
+        {!staff && (
+          <>
+            <Title title="Hairflix Rewards" sub="Your paid visits and available shop credit live here." />
+            {state.ledger
+              .filter((x: RecordData) => x.kind === "loyalty-reward")
+              .map((x: RecordData) => (
+                <Card key={x.id}>
+                  <Text style={s.h2}>{dollars(x.amountCents)} shop credit</Text>
+                  <Text style={s.muted}>
+                    {x.redeemedAt
+                      ? "Redeemed"
+                      : "Ask the shop to apply this reward."}
+                  </Text>
+                </Card>
+              ))}
+            <Line
+              label="Paid visits earned"
+              value={String(
+                state.ledger.filter(
+                  (x: RecordData) => x.kind === "loyalty-earned",
+                ).length,
+              )}
+            />
+          </>
+        )}
         {!staff && (
           <>
             <Title title="Find your barber" />
@@ -463,49 +516,6 @@ function AppContent() {
                 </Card>
               </Pressable>
             ))}
-          </>
-        )}
-        <Title title="Coming up" />
-        {state.visits
-          .filter(
-            (v: RecordData) => v.date >= dateNow() && v.status === "booked",
-          )
-          .sort((a: RecordData, b: RecordData) =>
-            (a.date + a.start).localeCompare(b.date + b.start),
-          )
-          .slice(0, 6)
-          .map(visitCard)}
-        {!state.visits.length && (
-          <Card>
-            <Text style={s.muted}>
-              No appointments yet. Staff can configure services and availability
-              before creating a booking.
-            </Text>
-          </Card>
-        )}
-        {!staff && (
-          <>
-            <Title title="Your rewards" />
-            {state.ledger
-              .filter((x: RecordData) => x.kind === "loyalty-reward")
-              .map((x: RecordData) => (
-                <Card key={x.id}>
-                  <Text style={s.h2}>{dollars(x.amountCents)} shop credit</Text>
-                  <Text style={s.muted}>
-                    {x.redeemedAt
-                      ? "Redeemed"
-                      : "Ask the shop to apply this reward."}
-                  </Text>
-                </Card>
-              ))}
-            <Line
-              label="Paid visits earned"
-              value={String(
-                state.ledger.filter(
-                  (x: RecordData) => x.kind === "loyalty-earned",
-                ).length,
-              )}
-            />
           </>
         )}
       </>

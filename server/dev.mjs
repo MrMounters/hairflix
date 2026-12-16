@@ -12,7 +12,7 @@ const env={...process.env};
 const store=new SqliteStore(process.env.LOCAL_BOOKING_DB??':memory:');
 const platform=createPlatformApp(env);
 const app=createBookingApp(env,{store}),connect=createConnectApp(env),access=createAccessApp(env);
-const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.webp':'image/webp','.jpg':'image/jpeg','.svg':'image/svg+xml','.woff':'font/woff','.woff2':'font/woff2','.json':'application/json'};
+const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.webp':'image/webp','.jpg':'image/jpeg','.png':'image/png','.ttf':'font/ttf','.svg':'image/svg+xml','.woff':'font/woff','.woff2':'font/woff2','.json':'application/json'};
 createServer(async(req,res)=>{
  const url=new URL(req.url,`http://127.0.0.1:${port}`);
  const gate=accessGate(new Request(url,{headers:req.headers}),env);if(gate){res.writeHead(gate.status,Object.fromEntries(gate.headers));res.end(await gate.text());return;}

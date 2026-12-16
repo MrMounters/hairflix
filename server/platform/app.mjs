@@ -1,3 +1,4 @@
+import { TEMPE_BARBERS, TEMPE_MENU_SETUP, matchesTempeBarber, seedTempeBooking } from "./tempe-menu.mjs";
 import { appointmentCalendar } from "./appointment-calendar.mjs";
 import { createSmsVerification, smsCustomerKey, smsPhone } from "./sms-verification.mjs";
 import { SCOTTSDALE_MENU_SETUP, scottsdaleBarberPhoto, seedScottsdaleBooking } from "./scottsdale-menu.mjs";
@@ -83,12 +84,8 @@ function ensureTempeRoster(records, at) {
   if (records[TEMPE_ROSTER_SETUP]) return;
   const tempe = rows(records, "users").filter((user) =>
     user.role === "barber" && user.locations.includes("university"));
-  for (const name of ["Michael A.", "Abby A.", "Henry C.", "David G.", "Alex A.", "Ash A.", "Jackson B.", "Kerbyn T."]) {
-    const [first, initial] = name.toLowerCase().split(" ");
-    if (tempe.some((user) => {
-      const [given, family] = user.name.trim().toLowerCase().split(/\s+/);
-      return given === first && family?.[0] === initial[0];
-    })) continue;
+  for (const name of TEMPE_BARBERS) {
+    if (tempe.some((user) => matchesTempeBarber(user.name, name))) continue;
     const barber = {
       id: id(), name, role: "barber", locations: ["university"], active: true, rosterOnly: true, at,
     };
@@ -532,10 +529,12 @@ export function createPlatformApp(env = {}, deps = {}) {
     if (!publicBookingOpen()) return {};
     const { records } = await (await repo()).read();
     const setupScottsdale = env.APP_SCOTTSDALE_SETUP === "true" && !records[SCOTTSDALE_MENU_SETUP];
-    if (!setupScottsdale && records[TEMPE_ROSTER_SETUP]) return records;
+    const setupTempe = env.APP_TEMPE_SETUP === "true" && !records[TEMPE_MENU_SETUP];
+    if (!setupScottsdale && !setupTempe && records[TEMPE_ROSTER_SETUP]) return records;
     return transaction((draft) => {
       const at = clock();
       ensureTempeRoster(draft, at);
+      if (setupTempe) seedTempeBooking(draft, at);
       if (setupScottsdale) {
         ensureScottsdaleRoster(draft, at);
         seedScottsdaleBooking(draft, at);
@@ -669,8 +668,17 @@ export function createPlatformApp(env = {}, deps = {}) {
     const visit = bookVisit(records, { id: customerId, role: "customer", guestBooking: true }, {
       locationId, barberId, date, start, client: name, serviceIds: ids,
     });
+    const accountReady = sms.required && validBookingKey(body.accountHandoff);
+    if (accountReady) {
+      for (const [recordKey, value] of Object.entries(records)) {
+        if (recordKey.startsWith("booking-handoffs:") && value.expiresAt <= clock()) delete records[recordKey];
+      }
+      const handoffKey = key("booking-handoffs", sha(body.accountHandoff));
+      records[handoffKey] ||= { userId: customerId, expiresAt: clock() + 20 * 60000 };
+    }
     const receipt = {
       id: visit.id,
+      accountReady,
       locationId,
       barber: barber.name,
       barberPhoto: scottsdaleBarberPhoto(barber, locationId),
@@ -2320,6 +2328,19 @@ export function createPlatformApp(env = {}, deps = {}) {
         check(body && typeof body === "object" && !Array.isArray(body), "Enter valid booking details.");
         const receipt = await transaction((records) => savePublicBooking(records, body, req.ip));
         return response(200, receipt, cors);
+      }
+      if (req.path === "/api/platform/auth/booking-account" && req.method === "POST") {
+        check(validBookingKey(body?.handoff), "Sign in with your mobile number.", 401);
+        const handoffKey = key("booking-handoffs", sha(body.handoff));
+        const result = await transaction((records) => {
+          const handoff = records[handoffKey];
+          const user = handoff && records[key("users", handoff.userId)];
+          check(handoff?.expiresAt > clock() && user?.active && user.role === "customer",
+            "This link has expired. Sign in with your mobile number.", 401);
+          delete records[handoffKey];
+          return loginSession(records, user);
+        });
+        return response(200, result, cors);
       }
       if (req.method === "POST" && ["/api/platform/auth/sms/start", "/api/platform/auth/sms/check"].includes(req.path)) {
         check(body && typeof body === "object" && !Array.isArray(body), "Enter your verification details.");

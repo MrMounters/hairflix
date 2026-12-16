@@ -22,7 +22,10 @@ const BASE = (
     ? window.location.origin
     : "")
 ).replace(/\/$/, "");
-const TOKEN_KEY = "hairflix.session.v1." + BASE.replace(/[^a-zA-Z0-9]/g, "_");
+export const customerWeb = Platform.OS === "web" && typeof window !== "undefined" &&
+  /^\/account(?:\/|$)/.test(window.location.pathname);
+const TOKEN_KEY = "hairflix.session.v1." + BASE.replace(/[^a-zA-Z0-9]/g, "_") +
+  (customerWeb ? ".customer" : "");
 const credentials = {
   get: async () =>
     Platform.OS === "web"
@@ -105,6 +108,15 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       .get()
       .then(async (v) => {
         token.current = v || "";
+        if (customerWeb) {
+          const handoff = sessionStorage.getItem("hairflix.booking-account");
+          if (handoff) {
+            sessionStorage.removeItem("hairflix.booking-account");
+            const result = await request("auth/booking-account", { handoff });
+            await credentials.set(result.token);
+            token.current = result.token;
+          }
+        }
         await refresh();
       })
       .catch((e) => setError(e.message))
@@ -139,7 +151,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   }
   const login = async (data: RecordData) =>
     run(async () => {
-      const path = data.purpose === "owner-login" ? "auth/sms/check" : "auth/session";
+      const path = ["owner-login", "customer"].includes(data.purpose) ? "auth/sms/check" : "auth/session";
       const result = await request(path, data);
       await credentials.set(result.token);
       token.current = result.token;
