@@ -37,6 +37,7 @@ const sanitizeUser = (u) => ({
   name: u.name,
   phone: u.phone || "",
   role: u.role,
+  ...(u.platformAdmin ? { platformAdmin: true } : {}),
   locations: u.locations,
   active: u.active,
   ...(u.rosterOnly ? { rosterOnly: true } : {}),
@@ -197,10 +198,15 @@ export function createPlatformApp(env = {}, deps = {}) {
     records[key("sessions", session.id)] = session;
     return { cookie: customerCookie(token), data: { user: sanitizeUser(user), expiresAt: session.expiresAt } };
   }
+  function hairflixAccess(user) {
+    return user?.role === "platform-admin"
+      ? { ...user, role: "owner", platformAdmin: true } : user;
+  }
   function capabilities() {
     return {
       storage: ready(),
       smsVerification: sms.enabled,
+      adminSms: sms.enabled && !!sms.adminPhone,
       ownerSms: sms.enabled && !!sms.ownerPhone,
       push: true,
       email: !!(env.APP_EMAIL_API_KEY && env.APP_EMAIL_FROM),
@@ -781,7 +787,7 @@ export function createPlatformApp(env = {}, deps = {}) {
       return rows(r, "users")
         .filter(
           (x) =>
-            x.active &&
+            x.active && x.role !== "platform-admin" &&
             (u.role !== "customer" || !x.rosterOnly) &&
             (u.role === "owner" || x.id === u.id || x.role === "barber"),
         )
@@ -942,15 +948,16 @@ export function createPlatformApp(env = {}, deps = {}) {
     const session = records[key("sessions", sha(token))],
       u = session && records[key("users", session.userId)];
     check(
-      session?.expiresAt > clock() && !session.verifiedPhone && u?.active,
+      session?.expiresAt > clock() && !session.verifiedPhone && u?.active &&
+        (u.role !== "platform-admin" || u.phone === sms.adminPhone),
       "Session expired. Sign in again.",
       401,
     );
-    return { user: u, token };
+    return { user: hairflixAccess(u), token };
   }
   async function action(r, u, input) {
     const sessionId = u.sessionId;
-    u = { ...r[key("users", u.id)], sessionId };
+    u = { ...hairflixAccess(r[key("users", u.id)]), sessionId };
     check(
       r[key("sessions", sessionId)]?.expiresAt > clock(),
       "Session expired. Sign in again.",
@@ -1090,7 +1097,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     if (type === "user.update") {
       const target = r[key("users", p.id || u.id)];
       check(
-        target && (u.role === "owner" || target.id === u.id),
+        target && target.role !== "platform-admin" && (u.role === "owner" || target.id === u.id),
         "Not allowed.",
         403,
       );
@@ -2441,7 +2448,10 @@ export function createPlatformApp(env = {}, deps = {}) {
         const { purpose, challengeId } = body;
         const linking = purpose === "owner-link";
         const actor = linking ? (await authenticate(req)).user : undefined;
-        if (linking) requireOwner(actor);
+        if (linking) {
+          requireOwner(actor);
+          check(!actor.platformAdmin, "Shop owner access required.", 403);
+        }
         if (req.path.endsWith("/start")) return response(200, await sms.start(body, req.ip, actor), cors);
         await sms.approve(body, actor);
         if (purpose === "booking") return response(200, { verified: true, challengeId }, cors);
@@ -2452,6 +2462,16 @@ export function createPlatformApp(env = {}, deps = {}) {
             return origin && body.browserSession === true
               ? rememberCustomer(r, user, verified.phone, customerCookieToken(req))
               : { data: loginSession(r, user) };
+          }
+          if (purpose === "admin-login") {
+            check(verified.phone === sms.adminPhone, "Administrator sign-in is unavailable.", 403);
+            const adminId = "platform-admin-" + sha(verified.phone);
+            const admin = r[key("users", adminId)] ||= {
+              id: adminId, name: "Platform administrator", role: "platform-admin",
+              phone: verified.phone, active: true, locations: LOCATIONS.map(({ id }) => id), at: clock(),
+            };
+            check(admin.active && admin.role === "platform-admin", "Administrator sign-in is unavailable.", 403);
+            return { data: loginSession(r, hairflixAccess(admin)) };
           }
           check(verified.phone === sms.ownerPhone, "Owner text sign-in is unavailable.", 403);
           if (linking) {
@@ -2508,7 +2528,7 @@ export function createPlatformApp(env = {}, deps = {}) {
               rosterBarber;
             if (body.mode === "activate") {
               check(
-                !rows(r, "users").some((x) => x.role === "owner") &&
+                !(env.VERCEL_ENV === "production" && sms.adminPhone) && !rows(r, "users").some((x) => x.role === "owner") &&
                   env.APP_BOOTSTRAP_TOKEN?.length >= 32 &&
                   equal(body.activationCode || "", env.APP_BOOTSTRAP_TOKEN),
                 "Owner activation is unavailable or the code is invalid.",

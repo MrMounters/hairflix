@@ -22,7 +22,9 @@ export function createSmsVerification({ env, transaction, fetcher, clock }) {
   const secret = env.TWILIO_API_KEY_SECRET?.trim();
   const enabled = /^VA[\da-f]{32}$/i.test(service || "") &&
     /^SK[\da-f]{32}$/i.test(apiKey || "") && !!secret;
-  const ownerPhone = smsPhone(env.APP_OWNER_VERIFY_PHONE);
+  const adminPhone = smsPhone(env.APP_PLATFORM_ADMIN_PHONE);
+  const configuredOwnerPhone = smsPhone(env.APP_OWNER_VERIFY_PHONE);
+  const ownerPhone = configuredOwnerPhone !== adminPhone ? configuredOwnerPhone : null;
 
   async function verifyRequest(path, fields) {
     try {
@@ -47,7 +49,7 @@ export function createSmsVerification({ env, transaction, fetcher, clock }) {
 
   async function start({ phone, purpose, consent }, ip, actor) {
     check(enabled, "Text verification is temporarily unavailable.", 503);
-    check(["booking", "customer", "owner-login", "owner-link"].includes(purpose), "Choose a verification method.");
+    check(["booking", "customer", "owner-login", "owner-link", "admin-login"].includes(purpose), "Choose a verification method.");
     check(consent === true, "Choose to receive a verification text first.");
     const to = smsPhone(phone);
     check(to, "Enter a valid mobile number.");
@@ -55,6 +57,9 @@ export function createSmsVerification({ env, transaction, fetcher, clock }) {
     const challenge = { id: randomUUID(), phone: to, purpose, actorId: actor?.id,
       expiresAt: at + lifetime, attempts: 0, state: "sending" };
     await transaction((records) => {
+      if (purpose === "admin-login") {
+        check(to === adminPhone, "This number is not configured for administrator sign-in.", 403);
+      }
       if (purpose === "owner-link") {
         check(actor?.role === "owner" && actor.active && to === ownerPhone, "Enter the configured owner mobile number.", 403);
       }
@@ -132,5 +137,5 @@ export function createSmsVerification({ env, transaction, fetcher, clock }) {
     return item;
   }
 
-  return { enabled, required: enabled, ownerPhone, start, approve, take };
+  return { enabled, required: enabled, ownerPhone, adminPhone, start, approve, take };
 }

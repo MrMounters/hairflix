@@ -61,10 +61,12 @@ const customerTabs = [
 
 function PhoneVerification({
   customer,
+  admin,
   linking,
   done,
 }: {
   customer?: boolean;
+  admin?: boolean;
   linking?: boolean;
   done: (phone: string) => void;
 }) {
@@ -74,7 +76,7 @@ function PhoneVerification({
   const [challengeId, setChallengeId] = useState("");
   const [issue, setIssue] = useState("");
   const [working, setWorking] = useState(false);
-  const purpose = customer ? "customer" : linking ? "owner-link" : "owner-login";
+  const purpose = customer ? "customer" : admin ? "admin-login" : linking ? "owner-link" : "owner-login";
   async function submit() {
     setWorking(true);
     setIssue("");
@@ -96,8 +98,8 @@ function PhoneVerification({
   }
   return (
     <>
-      <Title title={customer ? "Sign in to Hairflix" : linking ? "Verify owner mobile number" : "Owner text sign-in"} />
-      <Field label={customer ? "Mobile number" : "Owner mobile number"} value={phone} onChangeText={setPhone}
+      <Title title={customer ? "Sign in to Hairflix" : linking ? "Verify owner mobile number" : admin ? "Administrator text sign-in" : "Owner text sign-in"} />
+      <Field label={customer || admin ? "Mobile number" : "Owner mobile number"} value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel" editable={!challengeId && !working} />
       {challengeId ? (
         <Field label="Text code" value={code} onChangeText={setCode}
@@ -121,9 +123,10 @@ function Auth() {
     [password, P] = useState(""),
     [name, N] = useState(""),
     [code, C] = useState(""),
-    [ownerSms, setOwnerSms] = useState(false);
+    [ownerSms, setOwnerSms] = useState(false),
+    [adminSms, setAdminSms] = useState(false);
   useEffect(() => {
-    if (configured) void request("config").then((result) => setOwnerSms(result.ownerSms)).catch(() => {});
+    if (configured) void request("config").then((result) => { setOwnerSms(result.ownerSms); setAdminSms(result.adminSms); }).catch(() => {});
   }, [configured]);
   if (customerWeb) return (
     <View style={{ maxWidth: 500, width: "100%", alignSelf: "center" }}>
@@ -133,9 +136,9 @@ function Auth() {
       <Button label="Back to booking" secondary onPress={() => window.location.assign("/book.html")} />
     </View>
   );
-  if (mode === "owner-sms") return (
+  if (mode === "owner-sms" || mode === "admin-sms") return (
     <View style={{ maxWidth: 500, width: "100%", alignSelf: "center" }}>
-      <PhoneVerification done={() => {}} />
+      <PhoneVerification admin={mode === "admin-sms"} done={() => {}} />
       <Button label="Back to staff sign-in" secondary onPress={() => M("login")} />
     </View>
   );
@@ -147,6 +150,7 @@ function Auth() {
       <Title
         title="Staff sign-in"
       />
+      {adminSms && <Button label="Administrator sign-in by text" icon="phone-portrait-outline" onPress={() => M("admin-sms")} />}
       {ownerSms && (
         <Button
           label="Owner sign-in by text"
@@ -158,7 +162,6 @@ function Auth() {
         {[
           { id: "login", name: "Sign in" },
           { id: "register", name: "Create account" },
-          { id: "activate", name: "Activate owner" },
         ].map((x) => (
           <Chip
             key={x.id}
@@ -193,11 +196,7 @@ function Auth() {
       />
       {mode !== "login" && (
         <Field
-          label={
-            mode === "activate"
-              ? "Private owner activation code"
-              : "Staff invitation code (customers leave blank)"
-          }
+          label="Staff invitation code (customers leave blank)"
           value={code}
           onChangeText={C}
           secureTextEntry
@@ -230,15 +229,12 @@ function Auth() {
             email,
             password,
             name,
-            ...(mode === "activate"
-              ? { activationCode: code }
-              : { inviteCode: code }),
+            inviteCode: code,
           }).catch(() => {})
         }
       />
       <Text style={[s.muted, { marginTop: 20 }]}>
-        Customers create their own accounts. Barber and owner access requires an
-        invitation or the initial private activation code.
+        Hairflix owners and barbers can create an account with their staff invitation.
       </Text>
       <Button
         label="Privacy policy"
@@ -256,6 +252,9 @@ function AccountDetails() {
     [phone, P] = useState(snapshot!.user.phone || ""),
     [verifyingOwner, setVerifyingOwner] = useState(false),
     [ownerVerified, setOwnerVerified] = useState(false);
+  if (snapshot!.user.platformAdmin) return (
+    <Title title="Platform administrator" sub="Sign in with the administrator mobile number." />
+  );
   if (verifyingOwner) return (
     <>
       <PhoneVerification linking done={(verifiedPhone) => {
@@ -283,7 +282,7 @@ function AccountDetails() {
         disabled={busy}
         onPress={() => void act("user.update", { name, phone }).catch(() => {})}
       />
-      {snapshot!.user.role === "owner" && snapshot!.capabilities.ownerSms && (
+      {snapshot!.user.role === "owner" && !snapshot!.user.platformAdmin && snapshot!.capabilities.ownerSms && (
         <>
           {ownerVerified && <Text style={s.muted}>Owner text sign-in is ready.</Text>}
           <Button label="Set up owner text sign-in" secondary onPress={() => setVerifyingOwner(true)} />
@@ -1281,7 +1280,7 @@ function AppContent() {
         ) : (
           <Text style={s.muted}>
             {user.role === "owner"
-              ? "Owner HQ"
+              ? user.platformAdmin ? "Platform administrator" : "Owner HQ"
               : user.role === "barber"
                 ? "Barber Pro"
                 : "Customer"}

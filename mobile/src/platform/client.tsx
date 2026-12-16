@@ -166,7 +166,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   }
   const login = async (data: RecordData) =>
     run(async () => {
-      const path = ["owner-login", "customer"].includes(data.purpose) ? "auth/sms/check" : "auth/session";
+      const path = ["admin-login", "owner-login", "customer"].includes(data.purpose) ? "auth/sms/check" : "auth/session";
       const useCookie = customerWeb && data.purpose === "customer";
       const result = await request(path, useCookie ? { ...data, browserSession: true } : data);
       if (useCookie) {

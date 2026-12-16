@@ -883,12 +883,14 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
   let time = now;
   let sent = 0;
   const ownerPhone = "+14805550102";
+  const adminPhone = "+14805550109";
   const customerPhone = "+14805550101";
   const env = {
     TWILIO_VERIFY_SERVICE_SID: "VA" + "1".repeat(32),
     TWILIO_API_KEY_SID: "SK" + "2".repeat(32),
     TWILIO_API_KEY_SECRET: "fixture-verify-secret",
     APP_OWNER_VERIFY_PHONE: ownerPhone,
+    APP_PLATFORM_ADMIN_PHONE: adminPhone,
   };
   const f = await fixture(t, env, {
     clock: () => time,
@@ -898,7 +900,7 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
       assert.equal(options.headers.Authorization, "Basic " + Buffer.from(env.TWILIO_API_KEY_SID + ":" + env.TWILIO_API_KEY_SECRET).toString("base64"));
       if (url.endsWith("/Verifications")) {
         assert.equal(options.body.get("Channel"), "sms");
-        assert.ok([customerPhone, ownerPhone].includes(options.body.get("To")));
+        assert.ok([customerPhone, ownerPhone, adminPhone].includes(options.body.get("To")));
         sent++;
         return { ok: true, json: async () => ({ status: "pending", sid: "VE" + "3".repeat(32) }) };
       }
@@ -990,6 +992,17 @@ test("Twilio text verification gates web bookings, links future sign-in and sepa
   assert.equal((await f.req("state", null, undefined, false, browser)).state.visits.length, 2);
   assert.equal(sent, 4);
 
+  assert.equal((await begin(ownerPhone, "admin-login")).status, 403);
+  const admin = await verify(await begin(adminPhone, "admin-login"), "admin-login");
+  assert.equal(admin.user.platformAdmin, true);
+  assert.notEqual(admin.user.id, f.owner.user.id);
+  const adminState = await f.req("state", null, admin.token);
+  assert.equal(adminState.user.platformAdmin, true);
+  assert.ok(!adminState.state.users.some((user) => user.id === admin.user.id));
+  assert.equal((await begin(ownerPhone, "owner-link", admin.token)).status, 403);
+  assert.equal((await f.act(admin, "invite.create", {
+    role: "owner", name: "Business owner", email: "newowner@example.test",
+  })).status, 200);
   const nextChallenge = await begin(customerPhone, "customer");
   const browserLogin = await f.req("auth/sms/check", {
     challengeId: nextChallenge.challengeId, code: "654321", purpose: "customer", browserSession: true,
