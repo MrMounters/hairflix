@@ -147,7 +147,7 @@ function timeStep() {
     ).join("")}</div>
     <button type="button" class="week-arrow" aria-label="Next week" data-action="week" data-value="${next}" ${next > maxDate ? "disabled" : ""}></button>
   </div>
-  <div class="timing-heading"><h3>${dateLabel(date)}</h3><span>Arizona time</span></div>
+  <div class="timing-heading"><h3>${dateLabel(date)}</h3></div>
   ${loading ? '<p role="status">Checking times…</p>' : ""}
   ${!loading && !times.length && !issue ? '<p>No times are open that day. Try another date.</p>' : ""}
   ${periods.length > 1 ? `<div class="time-period" role="group" aria-label="Time of day">${periods.map((period) =>
@@ -162,7 +162,7 @@ function recap(item, barberPhoto) {
   const items = item.services || [{ name: item.service, minutes: item.minutes }];
   return `<div class="booking-recap">
     <p class="recap-when"><strong>${dateLabel(item.date)} at ${timeLabel(item.start)}</strong>
-      <span>Arizona time · ${item.minutes} min</span>
+      <span>${item.minutes} min</span>
       <span class="recap-barber">${barberPhoto
         ? `<img src="${escapeHtml(barberPhoto)}" alt="" width="20" height="20">` : ""}With ${escapeHtml(item.barber)}</span>
     </p>
@@ -237,7 +237,7 @@ function renderAccount(focus = false) {
         b.date.localeCompare(a.date) || b.start - a.start,
       ).map((visit) => {
         const location = shops.find((item) => item.id === visit.locationId);
-        return `<li><strong>${dateLabel(visit.date)} at ${timeLabel(visit.start)} Arizona time</strong>
+        return `<li><strong>${dateLabel(visit.date)} at ${timeLabel(visit.start)}</strong>
           <span>${escapeHtml(location?.label)} · ${escapeHtml(visit.status.replace(/_/g, " "))}</span>
           <span>${visit.services.map((service) => escapeHtml(service.name)).join(", ")}</span></li>`;
       }).join("")}</ul>` : "<p>Appointments verified with this number will appear here.</p>"}

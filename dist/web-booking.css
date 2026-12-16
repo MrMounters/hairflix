@@ -425,7 +425,6 @@
   margin: 1rem 0 .45rem;
 }
 .timing-heading h3 { font-size: 1.5rem; }
-.timing-heading span { font-size: .82rem; color: #574d46; }
 .time-period { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: .4rem; }
 .time-period button { min-height: 44px; font-size: .83rem; }
 .confirmation-account {
