@@ -66,8 +66,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     browserSession = useRef(false),
     pending = useRef<{ signature: string; id: string } | null>(null),
     stateRequest = useRef(0),
+    shown = useRef<{ session: string; cookie: boolean; revision: number } | null>(null),
     mounted = useRef(true),
     locked = useRef(false);
+  const clearSnapshot = () => {
+    shown.current = null;
+    setSnapshot(null);
+  };
   const request = async (path: string, body?: RecordData) => {
     if (!BASE)
       throw Error(
@@ -89,7 +94,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         token.current = "";
         browserSession.current = false;
         await credentials.clear();
-        setSnapshot(null);
+        clearSnapshot();
       }
       throw Object.assign(Error(json.error || "Could not complete this request."), { status: res.status });
     }
@@ -100,13 +105,19 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     const session = token.current;
     const cookie = browserSession.current;
     const version = ++stateRequest.current;
-    const state = await request("state");
-    if (version === stateRequest.current && mounted.current && session === token.current && cookie === browserSession.current)
+    // The server answers "unchanged" when this screen already shows the newest records.
+    const since = shown.current?.session === session && shown.current.cookie === cookie
+      ? "?since=" + shown.current.revision : "";
+    const state = await request("state" + since);
+    if (state.unchanged) return;
+    if (version === stateRequest.current && mounted.current && session === token.current && cookie === browserSession.current) {
+      shown.current = { session, cookie, revision: state.revision };
       setSnapshot((current) =>
         current?.user.id === state.user.id && current!.revision > state.revision
           ? current
           : state,
       );
+    }
   };
   useEffect(() => {
     mounted.current = true;
@@ -187,7 +198,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       await credentials.clear();
       token.current = "";
       browserSession.current = false;
-      setSnapshot(null);
+      clearSnapshot();
     });
   const act = async (type: string, payload: RecordData = {}) =>
     run(async () => {
@@ -210,7 +221,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         await credentials.clear();
         token.current = "";
         browserSession.current = false;
-        setSnapshot(null);
+        clearSnapshot();
       } else if (type === "visit.cancel") {
         const saved = result.result;
         stateRequest.current++;

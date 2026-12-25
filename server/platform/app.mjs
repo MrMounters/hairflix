@@ -17,6 +17,8 @@ import {
   PlatformError,
   check,
   key,
+  entries,
+  peek,
   rows,
   resolveSettings,
   validateSettings,
@@ -125,15 +127,9 @@ export function createPlatformApp(env = {}, deps = {}) {
     check(r, "Configure durable app storage.", 503);
     for (let n = 0; n < 8; n++) {
       const snapshot = await r.read(),
-        records = structuredClone(snapshot.records),
-        result = await fn(records),
-        changes = {};
-      for (const k of new Set([
-        ...Object.keys(snapshot.records),
-        ...Object.keys(records),
-      ]))
-        if (JSON.stringify(snapshot.records[k]) !== JSON.stringify(records[k]))
-          changes[k] = records[k] ?? null;
+        draft = snapshot.draft(),
+        result = await fn(draft.view),
+        changes = draft.changes();
       if (
         !Object.keys(changes).length ||
         (await r.commit(snapshot.revision, changes))
@@ -297,6 +293,13 @@ export function createPlatformApp(env = {}, deps = {}) {
         ? { ...newValue, customerNotes: undefined }
         : newValue;
     }
+    if (oldValue && newValue && typeof oldValue === "object" && typeof newValue === "object") {
+      // Keep what changed, not two full copies of the record.
+      const changed = [...new Set([...Object.keys(oldValue), ...Object.keys(newValue)])]
+        .filter((field) => JSON.stringify(oldValue[field]) !== JSON.stringify(newValue[field]));
+      [oldValue, newValue] = [oldValue, newValue].map((value) =>
+        Object.fromEntries(changed.map((field) => [field, value[field]])));
+    }
     const a = {
       id: id(),
       actorId: u.id,
@@ -333,6 +336,20 @@ export function createPlatformApp(env = {}, deps = {}) {
       403,
     );
   }
+  // Everything a barber's day depends on, so checking many start times reads it once.
+  function slotDay(r, barberId, locationId, date) {
+    const sameDay = (x) => x.barberId === barberId && x.date === date;
+    return {
+      policy: resolveSettings(r, "booking", locationId, barberId),
+      hours: [
+        resolveSettings(r, "availability", locationId),
+        resolveSettings(r, "availability", locationId, barberId),
+      ],
+      blocks: peek(r, "blocks").filter(sameDay),
+      visits: peek(r, "visits")
+        .filter((x) => sameDay(x) && !["cancelled", "no_show"].includes(x.status)),
+    };
+  }
   function checkSlot(
     r,
     barberId,
@@ -342,6 +359,7 @@ export function createPlatformApp(env = {}, deps = {}) {
     length,
     ignoreId,
     walkIn = false,
+    day = slotDay(r, barberId, locationId, date),
   ) {
     const b = r[key("users", barberId)];
     check(
@@ -357,7 +375,7 @@ export function createPlatformApp(env = {}, deps = {}) {
         start + length <= 1440,
       "Choose a valid date and time.",
     );
-    const policy = resolveSettings(r, "booking", locationId, barberId),
+    const policy = day.policy,
       at = dateTime(date, start),
       now = clock();
     if (walkIn === "existing") {
@@ -374,10 +392,8 @@ export function createPlatformApp(env = {}, deps = {}) {
         "Outside the booking window.",
       );
     }
-    const weekday = new Date(date + "T12:00Z").getUTCDay(),
-      locationHours = resolveSettings(r, "availability", locationId),
-      staffHours = resolveSettings(r, "availability", locationId, barberId);
-    for (const h of [locationHours, staffHours]) {
+    const weekday = new Date(date + "T12:00Z").getUTCDay();
+    for (const h of day.hours) {
       check(
         !h.closedDates.includes(date),
         "The shop or barber is closed that day.",
@@ -391,22 +407,17 @@ export function createPlatformApp(env = {}, deps = {}) {
       );
     }
     check(
-      !rows(r, "blocks").some(
+      !day.blocks.some(
         (x) =>
-          x.barberId === barberId &&
-          x.date === date &&
           overlap(start, start + length + policy.bufferMinutes, x.start, x.end),
       ),
       "This time is blocked.",
       409,
     );
     check(
-      !rows(r, "visits").some(
+      !day.visits.some(
         (x) =>
           x.id !== ignoreId &&
-          x.barberId === barberId &&
-          x.date === date &&
-          !["cancelled", "no_show"].includes(x.status) &&
           overlap(
             start,
             start + length + policy.bufferMinutes,
@@ -628,7 +639,49 @@ export function createPlatformApp(env = {}, deps = {}) {
     const services = available.map(({ service }) => service);
     return { barber, policy, services };
   }
-  function publicTimes(records, { locationId, barberId, serviceId, serviceIds, date }) {
+  // Every barber at the shop who offers all of the chosen services, matched by name.
+  function anyBarberSelections(records, locationId, ids) {
+    const menu = publicCatalog(records).locations
+      .find((location) => location.id === locationId)?.services || [];
+    const nameOf = (service) => service.name.trim().toLowerCase();
+    const chosen = ids.map((id) => menu.find((service) => service.id === id));
+    check(chosen.every(Boolean), "A selected service is unavailable. Choose your services again.", 409);
+    const names = [...new Set(chosen.map(nameOf))];
+    const selections = [...new Set(menu.map((service) => service.barberId))].flatMap((barberId) => {
+      const services = names.map((name) =>
+        menu.find((service) => service.barberId === barberId && nameOf(service) === name));
+      return services.every(Boolean)
+        ? [publicSelection(records, locationId, barberId, services.map(({ id }) => id))] : [];
+    });
+    check(selections.length, "No single barber offers all of these services. Choose fewer services.", 409);
+    return selections;
+  }
+  // Open start times for one day. When several barbers are free, the one with the
+  // least booked time that day gets the appointment.
+  function dayOpenings(records, locationId, selections, date) {
+    const openings = new Map();
+    const barbers = selections.map(({ barber, services, policy }) => {
+      const day = slotDay(records, barber.id, locationId, date);
+      return {
+        barber, day, policy,
+        minutes: appointmentMinutes(services),
+        booked: day.visits.reduce((total, visit) => total + visit.duration, 0),
+        order: sha(date + barber.id),
+      };
+    }).sort((a, b) => a.booked - b.booked || (a.order < b.order ? -1 : 1));
+    for (const { barber, day, policy, minutes } of barbers)
+      for (let start = 0; start + minutes <= 1440; start += policy.slotMinutes) {
+        if (openings.has(start)) continue;
+        try {
+          checkSlot(records, barber.id, locationId, date, start, minutes, null, false, day);
+          openings.set(start, barber.id);
+        } catch (error) {
+          if (!(error instanceof PlatformError)) throw error;
+        }
+      }
+    return [...openings].sort(([a], [b]) => a - b);
+  }
+  function publicTimes(records, { locationId, barberId, serviceId, serviceIds, date, soonest }) {
     let selected;
     if (serviceIds !== undefined) {
       try {
@@ -638,19 +691,22 @@ export function createPlatformApp(env = {}, deps = {}) {
       }
     }
     const ids = publicServiceIds(selected, serviceId);
-    const { services, policy } = publicSelection(records, locationId, barberId, ids);
+    const anyBarber = barberId === "any";
+    const selections = anyBarber ? anyBarberSelections(records, locationId, ids)
+      : [publicSelection(records, locationId, barberId, ids)];
     check(validDate(date), "Choose a valid date.");
-    const minutes = appointmentMinutes(services);
-    const starts = [];
-    for (let start = 0; start + minutes <= 1440; start += policy.slotMinutes) {
-      try {
-        checkSlot(records, barberId, locationId, date, start, minutes, null);
-        starts.push(start);
-      } catch (error) {
-        if (!(error instanceof PlatformError)) throw error;
-      }
+    const result = (day, openings) => ({
+      date: day,
+      starts: openings.map(([start]) => start),
+      ...(anyBarber ? { barberIds: openings.map(([, id]) => id) } : {}),
+    });
+    const first = Date.parse(date + "T12:00Z");
+    for (let n = 0; n < (soonest === "1" ? 14 : 1); n++) {
+      const day = new Date(first + n * 86400000).toISOString().slice(0, 10);
+      const openings = dayOpenings(records, locationId, selections, day);
+      if (openings.length) return result(day, openings);
     }
-    return { date, starts };
+    return result(date, []);
   }
   const validBookingKey = (value) => typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value);
   function bookingReceipt(receipt, requestId) {
@@ -708,13 +764,20 @@ export function createPlatformApp(env = {}, deps = {}) {
         id: customerId, name, email, phone, notes: "", marketingConsent: false, at: clock(),
       };
     }
-    const visit = bookVisit(records, { id: customerId, role: "customer", guestBooking: true }, {
-      locationId, barberId, date, start, client: name, serviceIds: ids,
-    });
+    let visit;
+    try {
+      visit = bookVisit(records, { id: customerId, role: "customer", guestBooking: true }, {
+        locationId, barberId, date, start, client: name, serviceIds: ids,
+      });
+    } catch (error) {
+      // Lets the booking page offer other times instead of leaving the customer stuck.
+      if (error instanceof PlatformError && error.status === 409) error.code = "slot_taken";
+      throw error;
+    }
     const accountReady = sms.required && validBookingKey(body.accountHandoff);
     if (accountReady) {
-      for (const [recordKey, value] of Object.entries(records)) {
-        if (recordKey.startsWith("booking-handoffs:") && value.expiresAt <= clock()) delete records[recordKey];
+      for (const [recordKey, value] of entries(records, "booking-handoffs")) {
+        if (value.expiresAt <= clock()) delete records[recordKey];
       }
       const handoffKey = key("booking-handoffs", sha(body.accountHandoff));
       records[handoffKey] ||= { userId: customerId, verifiedPhone, expiresAt: clock() + 20 * 60000 };
@@ -782,6 +845,8 @@ export function createPlatformApp(env = {}, deps = {}) {
       { visitId: v.id, threadId: t.id },
     );
   }
+  // The newest records, oldest first.
+  const latest = (list, count) => list.sort((a, b) => a.at - b.at).slice(-count);
   function usable(r, u, type) {
     if (type === "users")
       return rows(r, "users")
@@ -791,45 +856,37 @@ export function createPlatformApp(env = {}, deps = {}) {
             (u.role !== "customer" || !x.rosterOnly) &&
             (u.role === "owner" || x.id === u.id || x.role === "barber"),
         )
-        .map(sanitizeUser);
-    if (type === "customers")
-      return rows(r, "customers")
-        .filter(
-          (x) =>
-            u.role === "owner" ||
-            x.userId === u.id ||
-            (u.role === "barber" &&
-              (x.createdBy === u.id ||
-                rows(r, "threads").some(
-                  (t) => t.customerId === x.id && t.barberId === u.id,
-                ) ||
-                rows(r, "visits").some(
-                  (v) => v.customerId === x.id && v.barberId === u.id,
-                ))),
-        )
         .map((x) => {
-          const contacts =
-            resolveSettings(r, "booking", null, u.id).allowContactAccess ||
-            rows(r, "visits").some(
-              (v) =>
-                v.customerId === x.id &&
-                v.barberId === u.id &&
-                resolveSettings(r, "booking", v.locationId, u.id)
-                  .allowContactAccess,
-            );
-          if (u.role === "barber" && !contacts)
-            return {
-              ...x,
-              email: undefined,
-              phone: undefined,
-              importedDetails: undefined,
-            };
-          return u.role === "customer"
-            ? { ...x, notes: undefined, importedDetails: undefined }
-            : u.role === "barber"
-              ? { ...x, importedDetails: undefined }
-              : x;
+          const person = sanitizeUser(x);
+          // Customers see who their barber is, never the barber's own contact details.
+          return u.role === "customer" && x.id !== u.id
+            ? { ...person, email: undefined, phone: undefined, availabilityLocked: undefined } : person;
         });
+    if (type === "customers") {
+      if (u.role === "owner") return rows(r, type);
+      if (u.role !== "barber")
+        return rows(r, type).filter((x) => x.userId === u.id)
+          .map((x) => ({ ...x, notes: undefined, importedDetails: undefined }));
+      const mine = rows(r, "visits").filter((v) => v.barberId === u.id);
+      const clients = new Set([
+        ...mine.map((v) => v.customerId),
+        ...rows(r, "threads").filter((t) => t.barberId === u.id).map((t) => t.customerId),
+      ]);
+      const contactAccess = (locationId) =>
+        resolveSettings(r, "booking", locationId, u.id).allowContactAccess;
+      const contactShops = new Set(LOCATIONS.map((l) => l.id).filter(contactAccess));
+      const contactClients = new Set(
+        mine.filter((v) => contactShops.has(v.locationId)).map((v) => v.customerId),
+      );
+      const allContacts = contactAccess(null);
+      return rows(r, type)
+        .filter((x) => x.userId === u.id || x.createdBy === u.id || clients.has(x.id))
+        .map((x) => ({
+          ...x,
+          importedDetails: undefined,
+          ...(allContacts || contactClients.has(x.id) ? {} : { email: undefined, phone: undefined }),
+        }));
+    }
     if (type === "visits")
       return rows(r, type)
         .filter((v) => allowed(u, v))
@@ -895,7 +952,7 @@ export function createPlatformApp(env = {}, deps = {}) {
           x.scope === "user/" + u.id,
       );
     if (type === "notifications")
-      return rows(r, type).filter((x) => x.userId === u.id);
+      return latest(rows(r, type).filter((x) => x.userId === u.id), 200);
     if (type === "media")
       return rows(r, type)
         .filter(
@@ -910,7 +967,8 @@ export function createPlatformApp(env = {}, deps = {}) {
       return rows(r, type).filter(
         (x) =>
           u.role === "owner" || x.barberId === u.id || x.customerId === u.id,
-      );
+      ).map((x) => u.role === "customer"
+        ? { ...x, barberCents: undefined, shopCents: undefined, agreement: undefined } : x);
     if (type === "requests") return [];
     if (type === "rentals" && u.role === "barber")
       return rows(r, type).filter((x) => x.barberId === u.id);
@@ -923,12 +981,16 @@ export function createPlatformApp(env = {}, deps = {}) {
         "outbox",
         "invitations",
       ].includes(type)
-    )
-      return u.role === "owner"
-        ? rows(r, type).map((x) =>
-            type === "invitations" ? { ...x, tokenHash: undefined } : x,
-          )
-        : [];
+    ) {
+      if (u.role !== "owner") return [];
+      if (type === "outbox") return latest(rows(r, type), 100);
+      if (type === "audit")
+        return latest(rows(r, type), 100)
+          .map((x) => ({ ...x, oldValue: undefined, newValue: undefined }));
+      return rows(r, type).map((x) =>
+        type === "invitations" ? { ...x, tokenHash: undefined } : x,
+      );
+    }
     return [];
   }
   async function authenticate(req) {
@@ -2697,6 +2759,8 @@ export function createPlatformApp(env = {}, deps = {}) {
       }
       if (req.path === "/api/platform/state" && req.method === "GET") {
         const { records: r, revision } = await (await repo()).read();
+        // Open dashboards check every few seconds; most checks find nothing new.
+        if (req.query?.since === String(revision)) return response(200, { revision, unchanged: true }, cors);
         const state = {};
         for (const t of [
           "users",
@@ -2823,6 +2887,9 @@ export function createPlatformApp(env = {}, deps = {}) {
             return existing.result;
           }
           const value = await action(r, { ...u, sessionId: sha(token) }, body);
+          // Receipts only stop a retried tap from running twice, so old ones can go.
+          for (const [receipt] of entries(r, "requests", (x) => x.at < clock() - 30 * 86400000).slice(0, 100))
+            delete r[receipt];
           r[operation] = { digest, result: value, at: clock() };
           return value;
         });
@@ -2837,6 +2904,7 @@ export function createPlatformApp(env = {}, deps = {}) {
           error: e.status
             ? e.message
             : "The app service is temporarily unavailable. Try again.",
+          ...(e.code === "slot_taken" ? { code: e.code } : {}),
         },
         cors,
       );

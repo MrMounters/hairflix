@@ -1,3 +1,4 @@
+export { entries, peek, rows } from "./records.mjs";
 export const LOCATIONS = [
   { id: "university", name: "University · Tempe" },
   { id: "scottsdale", name: "Scottsdale" },
@@ -260,10 +261,6 @@ export function validateSettings(group, input) {
   return v;
 }
 export const key = (type, id) => type + ":" + id;
-export const rows = (records, type) =>
-  Object.entries(records)
-    .filter(([k]) => k.startsWith(type + ":"))
-    .map(([, v]) => v);
 export function resolveSettings(records, group, locationId, barberId) {
   let v = structuredClone(DEFAULTS[group]);
   for (const scope of [

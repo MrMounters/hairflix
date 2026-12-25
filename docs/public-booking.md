@@ -1,6 +1,6 @@
 # Hairflix web booking
 
-Homepage booking links open `/book.html` on Hairflix. Shop links include the location so customers can go straight to the service step. Customers choose a shop, barber, service and available time, then provide their contact details. The page shows a receipt after the database commits the appointment. Customers pay at the shop.
+Homepage booking links open `/book.html` on Hairflix. Shop links include the location so customers can go straight to the service step. Homepage services also pass `service` (for example `service=skin-fade`), which is selected once the customer picks a barber. Choosing a shop, barber or time moves on without a Continue button. **Any barber** (`barber=any`) shows the open times of everyone who offers the chosen services and gives each time to the free barber with the least booked that day. Customers choose a shop, barber, service and available time, then provide their contact details. The page shows a receipt after the database commits the appointment. Customers pay at the shop.
 
 The public flow uses `/api/platform/public-booking`. It lists only bookable services, barber names and open times. The server checks price, hours, blocks and booking conflicts again at save. Staff see the new appointment in the Hairflix calendar at `/portal/`. Guest contact details stay in the staff system without granting account access or marketing consent.
 

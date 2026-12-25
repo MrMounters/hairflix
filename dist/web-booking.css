@@ -489,3 +489,8 @@
   .date-control { grid-template-columns: 1.25rem minmax(0, 1fr) 1.25rem; gap: .2rem; }
   .date-strip button span { font-size: .62rem; }
 }
+
+/* "Any barber" sits above the barber grid as one full-width choice. */
+.booking-choice.choice-wide { grid-column: 1 / -1; }
+.choice-wide .choice-service-icon { width: 1.5rem; height: 1.5rem; flex: none; color: #8c2431; }
+.time-choices .booking-choice span { overflow-wrap: anywhere; }

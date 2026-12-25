@@ -1,8 +1,27 @@
 import { createHash, randomUUID } from "node:crypto";
-import { check, key, PlatformError } from "./settings.mjs";
+import { check, entries, key, PlatformError } from "./settings.mjs";
 
 const digest = (value) => createHash("sha256").update(String(value)).digest("hex");
 const lifetime = 10 * 60 * 1000;
+const rateWindow = 30 * 60 * 1000;
+// Texts to numbers that have never finished a verification share these limits. Finishing
+// one gives its place back, so real customers don't use them up and only abandoned
+// requests count. Past "busy", each connection gets fewer texts instead of everyone
+// being turned away; "newNumbers" is the final ceiling on cost.
+const LIMITS = {
+  phone: 3, connection: 12, busy: 45, busyConnection: 3, newNumbers: 300, foreignNumbers: 15,
+};
+const tooMany = "Too many texts requested. Try again in 30 minutes.";
+// One home or phone usually controls a whole IPv6 /64, so count it as one connection.
+function connectionOf(ip) {
+  const address = String(ip || "unknown").toLowerCase();
+  if (!address.includes(":") || address.includes(".")) return address.replace(/^::ffff:/, "");
+  const [head, tail = ""] = address.split("::");
+  const start = head ? head.split(":") : [];
+  const end = tail ? tail.split(":") : [];
+  const groups = [...start, ...Array(Math.max(0, 8 - start.length - end.length)).fill("0"), ...end];
+  return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, "")).join(":");
+}
 export const smsChallengeKey = (id) => key("sms-challenges", id);
 export const smsCustomerKey = (phone) => key("sms-customers", digest(phone));
 
@@ -69,21 +88,31 @@ export function createSmsVerification({ env, transaction, fetcher, clock }) {
         check(binding?.phone === to && to === ownerPhone && owner?.active && owner.role === "owner",
           "Use your staff password to sign in and verify the owner number first.", 403);
       }
-      for (const [record, value] of Object.entries(records)) {
-        if ((record.startsWith("sms-rate:") || record.startsWith("sms-challenges:")) && value.expiresAt <= at)
-          delete records[record];
-      }
-      for (const [subject, max, cooldown] of [
-        ["global", 45, 0],
-        ["phone/" + to, 3, 60000],
-        ["ip/" + (ip || "unknown"), 12, 0],
-      ]) {
+      for (const type of ["sms-rate", "sms-challenges"])
+        for (const [record, value] of entries(records, type))
+          if (value.expiresAt <= at) delete records[record];
+      const rateFor = (subject) => {
         const rateKey = key("sms-rate", digest(subject));
-        const rate = records[rateKey] || { count: 0, expiresAt: at + 30 * 60000 };
-        check(rate.count < max, "Too many texts requested. Try again in 30 minutes.", 429);
+        return [rateKey, records[rateKey] || { count: 0, expiresAt: at + rateWindow }];
+      };
+      const staff = ["admin-login", "owner-login", "owner-link"].includes(purpose);
+      const newNumber = !staff && !records[smsCustomerKey(to)];
+      const busy = newNumber && rateFor("new-numbers")[1].count >= LIMITS.busy;
+      const uses = [
+        ["phone/" + to, LIMITS.phone, 60000],
+        ["ip/" + connectionOf(ip), busy ? LIMITS.busyConnection : LIMITS.connection, 0],
+        ...(newNumber ? [["new-numbers", LIMITS.newNumbers, 0]] : []),
+        ...(newNumber && !to.startsWith("+1") ? [["foreign-numbers", LIMITS.foreignNumbers, 0]] : []),
+      ].map(([subject, max, cooldown]) => {
+        const [rateKey, rate] = rateFor(subject);
+        check(rate.count < max, tooMany, 429);
         check(!rate.lastAt || at - rate.lastAt >= cooldown, "Wait one minute before requesting another text.", 429);
+        return [rateKey, rate];
+      });
+      for (const [rateKey, rate] of uses)
         records[rateKey] = { ...rate, count: rate.count + 1, lastAt: at };
-      }
+      // The shared limits this text used, returned once the code is confirmed.
+      challenge.counted = uses.slice(2).map(([rateKey, { expiresAt }]) => ({ rateKey, expiresAt }));
       records[smsChallengeKey(challenge.id)] = challenge;
     });
     const result = await verifyRequest("Verifications", { To: to, Channel: "sms" });
@@ -122,7 +151,12 @@ export function createSmsVerification({ env, transaction, fetcher, clock }) {
         const item = records[smsChallengeKey(challengeId)];
         if (!item || item.checkingUntil !== challenge.checkingUntil) return;
         delete item.checkingUntil;
-        if (result?.status === "approved") item.state = "approved";
+        if (result?.status !== "approved") return;
+        item.state = "approved";
+        for (const { rateKey, expiresAt } of item.counted || []) {
+          const rate = records[rateKey];
+          if (rate?.expiresAt === expiresAt && rate.count > 0) rate.count--;
+        }
       });
     }
     check(result?.status === "approved", "That code is incorrect or expired.", 400);

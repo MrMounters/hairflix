@@ -105,6 +105,7 @@ async function fixture(t, extra = {}, runtime = {}) {
     outsider,
     service,
     booking,
+    app: (request) => app(request),
     restart: () => {
       app = build();
     },
@@ -1059,4 +1060,137 @@ test("Tempe online setup uses the approved menu and shop hours for the eight bar
   f.restart();
   const reopened = await f.req("public-booking");
   assert.equal(reopened.locations.find((item) => item.id === "university").services.length, 64);
+});
+
+test("customers never receive barber contact details or the shop's pay split", async (t) => {
+  const f = await fixture(t);
+  const owned = await f.req("state", null, f.owner.token);
+  const scope = "barber/" + f.barber.user.id;
+  const profile = owned.state.settings.find((item) => item.id === scope + "/profile");
+  const saved = await f.act(f.owner, "settings.save", {
+    group: "profile", scope, revision: profile?.revision || 0,
+    value: { ...owned.defaults.profile, ...profile?.value, name: "Lara",
+      phone: "480-555-0199", locationIds: ["scottsdale", "university"] },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved));
+  const seen = await f.req("state", null, f.outsider.token);
+  assert.equal(seen.state.users.find((user) => user.id === f.barber.user.id).name, "Lara");
+  assert.ok(!JSON.stringify(seen).includes("barber@example.com"));
+  assert.ok(!JSON.stringify(seen).includes("480-555-0199"));
+  assert.equal(seen.state.users.find((user) => user.id === f.outsider.user.id).email, "outsider@example.com");
+  const visit = (await f.booking(f.owner)).result;
+  for (const [who, type, payload] of [
+    [f.barber, "visit.start", {}], [f.barber, "visit.request", {}],
+    [f.customer, "visit.approve", { tipCents: 0 }], [f.owner, "visit.cash", { amountCents: 4000 }],
+  ]) assert.equal((await f.act(who, type, { id: visit.id, ...payload })).status, 200, type);
+  const ledger = async (who) => (await f.req("state", null, who.token)).state.ledger.find((item) => item.kind === "service");
+  assert.equal((await ledger(f.customer)).amountCents, 4000);
+  assert.ok(!("barberCents" in await ledger(f.customer)) && !("shopCents" in await ledger(f.customer)));
+  assert.ok((await ledger(f.owner)).barberCents > 0);
+});
+
+test("state answers unchanged until something is saved, and keeps activity history short", async (t) => {
+  const f = await fixture(t);
+  const first = await f.req("state", null, f.owner.token);
+  const again = await f.req("state?since=" + first.revision, null, f.owner.token);
+  assert.deepEqual(again, { status: 200, revision: first.revision, unchanged: true });
+  assert.equal((await f.req("state?since=" + first.revision)).status, 401);
+  assert.equal((await f.booking(f.owner)).status, 200);
+  const next = await f.req("state?since=" + first.revision, null, f.owner.token);
+  assert.equal(next.state.visits.length, 1);
+  assert.ok(next.state.audit.length && next.state.audit.every((item) => !("newValue" in item)));
+});
+
+function smsFixture(t) {
+  const time = { now };
+  return fixture(t, {
+    TWILIO_VERIFY_SERVICE_SID: "VA" + "1".repeat(32), TWILIO_API_KEY_SID: "SK" + "2".repeat(32),
+    TWILIO_API_KEY_SECRET: "fixture-verify-secret",
+  }, {
+    clock: () => time.now,
+    fetcher: async (url) => ({ ok: true, json: async () => url.endsWith("/Verifications")
+      ? { status: "pending", sid: "VE" + "3".repeat(32) } : { status: "approved" } }),
+  }).then((f) => {
+    const send = async (path, body, ip) => {
+      const response = await f.app({ path: "/api/platform/" + path, method: "POST", headers: {}, ip,
+        body: Buffer.from(JSON.stringify(body)) });
+      return { status: response.status, ...JSON.parse(response.body) };
+    };
+    return { ...f, time,
+      text: (phone, ip) => send("auth/sms/start", { phone, purpose: "customer", consent: true }, ip),
+      confirm: (challengeId, ip) => send("auth/sms/check", { challengeId, purpose: "customer", code: "123456" }, ip) };
+  });
+}
+const phone = (n) => "+1480555" + String(1000 + n);
+
+test("abandoned code requests from a few connections cannot shut out other customers", async (t) => {
+  const f = await smsFixture(t);
+  let accepted = 0;
+  for (let n = 0; n < 80; n++) accepted += (await f.text(phone(n), "10.0.0." + (n % 4))).status === 200;
+  assert.ok(accepted <= 48, String(accepted));
+  assert.equal((await f.text(phone(90), "10.0.0.1")).status, 429);
+  assert.equal((await f.text(phone(91), "10.9.9.9")).status, 200);
+  // A whole IPv6 network counts as one connection while things are busy.
+  const v6 = [];
+  for (let n = 0; n < 5; n++) v6.push((await f.text(phone(100 + n), `2001:db8:1:2::${n + 1}`)).status);
+  assert.deepEqual(v6, [200, 200, 200, 429, 429]);
+});
+
+test("confirmed codes give their place back, and returning customers skip the new-number limit", async (t) => {
+  const f = await smsFixture(t);
+  for (let n = 0; n < 60; n++) {
+    const ip = "10.1.0." + n;
+    const { challengeId } = await f.text(phone(n), ip);
+    assert.equal((await f.confirm(challengeId, ip)).status, 200);
+  }
+  const limits = Object.entries((await f.repo.read()).records).filter(([key]) => key.startsWith("sms-rate:"));
+  assert.ok(limits.every(([, value]) => value.count <= 1));
+  let blocked = 0;
+  for (let n = 100; n < 420; n++) blocked += (await f.text(phone(n), "10.2." + (n % 7) + "." + n)).status === 429;
+  assert.equal(blocked, 20);
+  assert.equal((await f.text(phone(999), "10.3.0.1")).status, 429);
+  f.time.now += 61000;
+  assert.equal((await f.text(phone(5), "10.3.0.2")).status, 200);
+  let foreign = 0;
+  f.time.now += 31 * 60000;
+  for (let n = 0; n < 20; n++) foreign += (await f.text("+4479111234" + String(10 + n), "10.4.0." + n)).status === 200;
+  assert.equal(foreign, 15);
+});
+
+test("Any barber finds the soonest open time and shares work between free barbers", async (t) => {
+  const f = await fixture(t, { APP_TEMPE_SETUP: "true" });
+  const shop = (await f.req("public-booking")).locations.find((item) => item.id === "university");
+  const fades = shop.services.filter((item) => item.name === "Skin fade");
+  const times = (date, more = {}) => f.req("public-booking?" + new URLSearchParams({
+    locationId: "university", barberId: "any", serviceIds: JSON.stringify([fades[0].id]), date, ...more,
+  }));
+  const day = await times("2026-11-25");
+  assert.equal(day.starts.length, day.barberIds.length);
+  const chosen = [];
+  for (let n = 0; n < fades.length; n++) {
+    const open = await times("2026-11-25");
+    const barberId = open.barberIds[open.starts.indexOf(600)];
+    chosen.push(barberId);
+    const service = fades.find((item) => item.barberId === barberId);
+    // The owner books here so the public per-connection booking limit stays out of the way.
+    const customer = (await f.req("state", null, f.owner.token)).state.customers[0];
+    assert.equal((await f.act(f.owner, "visit.book", { barberId, customerId: customer.id, locationId: "university",
+      date: "2026-11-25", start: 600, serviceIds: [service.id] })).status, 200);
+  }
+  assert.equal(new Set(chosen).size, fades.length);
+  assert.ok(!(await times("2026-11-25")).starts.includes(600));
+  // Late in the evening "soonest" moves on to the next day with a free chair.
+  const { defaults } = await f.req("state", null, f.owner.token);
+  const hours = (await f.req("state", null, f.owner.token)).state.settings.find((item) => item.id === "location/university/availability");
+  assert.equal((await f.act(f.owner, "settings.save", { group: "availability", scope: "location/university", revision: hours.revision,
+    value: { ...defaults.availability, ...hours.value, closedDates: ["2026-11-26", "2026-11-27"] } })).status, 200);
+  assert.deepEqual((await times("2026-11-26")).starts, []);
+  assert.equal((await times("2026-11-26", { soonest: "1" })).date, "2026-11-28");
+  const taken = await f.req("public-booking", {
+    name: "Late Guest", email: "late@example.com", phone: "480-555-0177", barberId: chosen[0], locationId: "university",
+    serviceId: fades.find((item) => item.barberId === chosen[0]).id, date: "2026-11-25", start: 600, totalCents: 3700,
+    requestId: "7c19a3c2-1de4-4e51-9c18-d287389c46ad",
+  });
+  assert.equal(taken.status, 409);
+  assert.equal(taken.code, "slot_taken");
 });

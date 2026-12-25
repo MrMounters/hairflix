@@ -5,6 +5,7 @@ import {resolve,extname} from 'node:path';
 import {accessGate,createAccessApp} from './access.mjs';
 import {createConnectApp} from './connect.mjs';
 import {createBookingApp} from './booking.mjs';
+import {compress} from './compress.mjs';
 import {SqliteStore} from './sqlite-store.mjs';
 const port=Number(process.env.PORT??8092),root=resolve('dist');
 // Local holds can use SQLite. Payment remains unavailable without Stripe config.
@@ -19,7 +20,7 @@ createServer(async(req,res)=>{
  if(url.pathname.startsWith('/api/')){
   const chunks=[];for await(const chunk of req)chunks.push(chunk);
   const request={method:req.method,path:url.pathname,query:Object.fromEntries(url.searchParams),headers:req.headers,body:Buffer.concat(chunks),ip:req.socket.remoteAddress};
-  const response=await platform(request)||await access(request)||await connect(request)||await app(request);
+  const response=compress(await platform(request)||await access(request)||await connect(request)||await app(request),req.headers['accept-encoding']);
   res.writeHead(response.status,response.headers);res.end(response.body);return;
  }
  const path=resolve(root,'.'+(url.pathname.endsWith('/')?url.pathname+'index.html':url.pathname));

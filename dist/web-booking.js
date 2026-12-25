@@ -22,7 +22,11 @@ const DETAILS_STEP = 4;
 const params = new URLSearchParams(location.search);
 const requestedShop = params.get("location");
 const requestedBarber = params.get("barber");
-const requestedServices = new Set(params.getAll("service"));
+// A service can be named by its ID, or by words such as "skin-fade" from the homepage menu.
+const slug = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const requestedServices = params.getAll("service");
+const isRequested = (item) => requestedServices.some((value) => value === item.id || slug(value) === slug(item.name));
+const ANY_BARBER = "any";
 const accountView = params.get("signin") === "1";
 const accountKey = "hairflix-web-customer";
 let bookingChallenge, account, accountChallenge;
@@ -41,6 +45,8 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character
 );
 const contact = { name: "", email: "", phone: "" };
 let catalog, shop, barberId, date, start, receipt;
+// With "Any barber", assignedBarber is whoever is free at the chosen time.
+let assignedBarber, timeBarbers = [];
 let selectedServices = [];
 let weekStart, timePeriod;
 let step = 0, loading = false, submitting = false;
@@ -56,33 +62,63 @@ async function api(query = "", body, { path = "public-booking", token } = {}) {
     signal: AbortSignal.timeout(20000),
   });
   const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.error || "Booking is temporarily unavailable."), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(data.error || "Booking is temporarily unavailable."), { status: response.status, code: data.code });
   return data;
 }
 function servicesAtShop() {
   return catalog?.locations.find((item) => item.id === shop?.id)?.services || [];
 }
-function selection() {
-  const items = selectedServices;
+const sameService = (a, b) => a.id === b.id || (barberId === ANY_BARBER && slug(a.name) === slug(b.name));
+function shopBarbers() {
+  const barbers = new Map();
+  for (const item of servicesAtShop())
+    if (!barbers.has(item.barberId)) barbers.set(item.barberId, { name: item.barber, photo: item.barberPhoto });
+  return barbers;
+}
+// The selected services as one barber offers them, or null if they don't offer them all.
+function selectionFor(id) {
+  const items = selectedServices.map((chosen) =>
+    servicesAtShop().find((item) => item.barberId === id && sameService(item, chosen)));
+  if (!items.length || !items.every(Boolean)) return null;
   const subtotal = items.reduce((total, item) => total + item.cents, 0);
   return {
     services: items,
-    barber: items[0]?.barber,
+    barber: items[0].barber,
     minutes: items.reduce((total, item) => total + item.minutes, 0),
-    totalCents: subtotal + Math.round(subtotal * (items[0]?.taxBps ?? 0) / 10000),
-    lastDate: items[0]?.lastDate,
+    totalCents: subtotal + Math.round(subtotal * (items[0].taxBps ?? 0) / 10000),
+    lastDate: items[0].lastDate,
   };
 }
+// Every barber who could take this visit: one choice, or all who offer it with "Any barber".
+const candidates = () => (barberId === ANY_BARBER ? [...shopBarbers().keys()] : [barberId])
+  .map(selectionFor).filter(Boolean);
+const selection = () => selectionFor(barberId === ANY_BARBER ? assignedBarber : barberId);
+function range(values, format, unit = "") {
+  const low = Math.min(...values), high = Math.max(...values);
+  return (low === high ? format(low) : `${format(low)}–${format(high)}`) + unit;
+}
+const price = (cents) => usd.format(cents / 100);
 function chooseShop(id) {
   shop = shops.find((item) => item.id === id);
-  barberId = undefined;
+  chooseBarber(undefined);
+}
+function chooseBarber(id) {
+  barberId = id;
   selectedServices = [];
   date = undefined;
   start = undefined;
+  // Start with the service picked on the homepage, if this barber offers it.
+  for (const item of id ? serviceMenu() : [])
+    if (isRequested(item) && selectedServices.length < 10) selectedServices.push(item);
 }
-function button(label, type, value, selected, detail = "", { photo, serviceIcon } = {}) {
-  return `<button class="booking-choice" type="button" data-action="${type}" data-value="${escapeHtml(value)}"${selected === undefined ? "" : ` aria-pressed="${selected}"`}>
-    ${photo ? `<img class="choice-photo" src="${escapeHtml(photo)}" alt="" width="104" height="104">` : type === "barber" ? `<span class="choice-initials" aria-hidden="true">${escapeHtml(label.split(/\s+/).map((part) => part[0]).slice(0, 2).join(""))}</span>` : ""}
+// One entry per service: this barber's menu, or everything the shop offers with "Any barber".
+function serviceMenu() {
+  const items = servicesAtShop().filter((item) => barberId === ANY_BARBER || item.barberId === barberId);
+  return items.filter((item, index) => items.findIndex((other) => sameService(other, item)) === index);
+}
+function button(label, type, value, selected, detail = "", { photo, serviceIcon, wide } = {}) {
+  return `<button class="booking-choice${wide ? " choice-wide" : ""}" type="button" data-action="${type}" data-value="${escapeHtml(value)}"${selected === undefined ? "" : ` aria-pressed="${selected}"`}>
+    ${wide ? "" : photo ? `<img class="choice-photo" src="${escapeHtml(photo)}" alt="" width="104" height="104">` : type === "barber" ? `<span class="choice-initials" aria-hidden="true">${escapeHtml(label.split(/\s+/).map((part) => part[0]).slice(0, 2).join(""))}</span>` : ""}
     ${serviceIcon ? icon(serviceIcon, "icon choice-service-icon") : ""}
     <div><strong>${escapeHtml(label)}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</div>
   </button>`;
@@ -97,41 +133,53 @@ function shopStep() {
   return `<div class="booking-choices" role="group" aria-label="Locations">${shops.map((item) =>
     button(item.id === "university" ? "University · Tempe" : item.label,
       "shop", item.id, item.id === shop?.id, item.address, { photo: "/assets/" + item.photo }),
-  ).join("")}</div>${actions("Continue", !!shop)}`;
+  ).join("")}</div>${actions(shop ? "Continue" : "")}`;
 }
 function barberStep() {
-  const services = new Map(servicesAtShop().map((item) => [item.barberId, item]));
+  const offered = shopBarbers();
   const profiles = catalog.locations.find((location) => location.id === shop.id)?.barberProfiles || [];
-  const barbers = new Map(profiles.map(({ id, name }) => [id, { name, photo: services.get(id)?.barberPhoto }]));
-  for (const [id, service] of services) {
-    if (!barbers.has(id)) barbers.set(id, { name: service.barber, photo: service.barberPhoto });
-  }
-  const available = services.has(barberId);
-  return `<div class="booking-choices barber-choices" role="group" aria-label="Barbers">${Array.from(barbers, ([id, item]) =>
-    button(item.name, "barber", id, id === barberId, "", { photo: item.photo }),
-  ).join("")}</div>
+  const barbers = new Map(profiles.map(({ id, name }) => [id, { name, photo: offered.get(id)?.photo }]));
+  for (const [id, item] of offered) if (!barbers.has(id)) barbers.set(id, item);
+  const available = barberId === ANY_BARBER || offered.has(barberId);
+  const wanted = servicesAtShop().find(isRequested);
+  return `${wanted ? `<p class="booking-meta">${escapeHtml(wanted.name)} is selected. You can change it next.</p>` : ""}
+  <div class="booking-choices barber-choices" role="group" aria-label="Barbers">${offered.size > 1
+    ? button("Any barber", "barber", ANY_BARBER, barberId === ANY_BARBER, "Soonest open time", { serviceIcon: "scissors", wide: true }) : ""}${
+    Array.from(barbers, ([id, item]) =>
+      button(item.name, "barber", id, id === barberId, "", { photo: item.photo }),
+    ).join("")}</div>
   ${!barbers.size ? "<p>Online booking is unavailable for this shop.</p>" :
     barberId && !available ? "<p>No online services are available for this barber. Choose another barber.</p>" : ""}
-  ${actions("Continue", available)}`;
+  ${actions(barberId && available ? "Continue" : "")}`;
 }
 function serviceStep() {
-  const summary = selection();
+  const options = candidates();
+  const offers = (item) => servicesAtShop().filter((other) =>
+    (barberId === ANY_BARBER || other.barberId === barberId) && sameService(other, item));
   return `<p class="booking-meta">Select one or more services for this visit.</p>
-  <div class="booking-choices service-choices" role="group" aria-label="Services">${servicesAtShop()
-    .filter((item) => item.barberId === barberId).map((item) =>
-      button(item.name, "service", item.id, selectedServices.some((selected) => selected.id === item.id),
-        `${item.minutes} min · ${usd.format(item.totalCents / 100)}`,
-        { serviceIcon: serviceIcons.find(([pattern]) => pattern.test(item.name))?.[1] || "scissors" }),
-    ).join("")}</div>
-  ${selectedServices.length ? `<p class="selection-total"><span>${selectedServices.length} ${selectedServices.length === 1 ? "service" : "services"} · ${summary.minutes} min</span>
-    <strong>${usd.format(summary.totalCents / 100)}</strong></p>` : ""}
-  ${actions("Continue", selectedServices.length > 0)}`;
+  <div class="booking-choices service-choices" role="group" aria-label="Services">${serviceMenu().map((item) =>
+    button(item.name, "service", item.id, selectedServices.some((selected) => sameService(selected, item)),
+      `${range(offers(item).map((offer) => offer.minutes), String, " min")} · ${range(offers(item).map((offer) => offer.totalCents), price)}`,
+      { serviceIcon: serviceIcons.find(([pattern]) => pattern.test(item.name))?.[1] || "scissors" }),
+  ).join("")}</div>
+  ${options.length ? `<p class="selection-total"><span>${selectedServices.length} ${selectedServices.length === 1 ? "service" : "services"} · ${
+    range(options.map((option) => option.minutes), String, " min")}</span>
+    <strong>${range(options.map((option) => option.totalCents), price)}</strong></p>`
+    : selectedServices.length ? '<p role="status">No single barber offers all of these. Remove one to continue.</p>' : ""}
+  ${actions("Continue", options.length > 0)}`;
 }
 const offsetDate = (value, days) => new Date(Date.parse(value + "T12:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 const weekdays = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
 const periodOf = (minutes) => minutes < 720 ? "Morning" : minutes < 1020 ? "Afternoon" : "Evening";
 function timeStep() {
-  const maxDate = selection().lastDate;
+  const options = candidates();
+  const maxDate = options.map((option) => option.lastDate).sort().at(-1);
+  const pricesDiffer = new Set(options.map((option) => option.totalCents)).size > 1;
+  const timeDetail = (time) => {
+    const option = selectionFor(timeBarbers[times.indexOf(time)]);
+    if (!option) return "";
+    return `${option.barber}${pricesDiffer ? ` · ${price(option.totalCents)}` : ""}`;
+  };
   const week = Array.from({ length: 7 }, (_, index) => offsetDate(weekStart, index))
     .filter((day) => day <= maxDate);
   const prior = offsetDate(weekStart, -7);
@@ -154,9 +202,9 @@ function timeStep() {
     `<button type="button" data-action="period" data-value="${period}" aria-pressed="${period === timePeriod}">${period}</button>`,
   ).join("")}</div>` : ""}
   ${visible.length ? `<div class="booking-choices time-choices" role="group" aria-label="Available times">${visible.map((time) =>
-    button(timeLabel(time), "time", time, start === time),
+    button(timeLabel(time), "time", time, start === time, barberId === ANY_BARBER ? timeDetail(time) : ""),
   ).join("")}</div>` : ""}
-  ${actions("Continue", start !== undefined && !loading)}`;
+  ${actions(start !== undefined && !loading ? "Continue" : "")}`;
 }
 function recap(item, barberPhoto) {
   const items = item.services || [{ name: item.service, minutes: item.minutes }];
@@ -191,7 +239,7 @@ function confirmation() {
     </div>
     <h2 tabindex="-1">${receipt.pilot ? "Test booking saved." : "You’re booked."}</h2>
   </div>
-  ${recap(receipt, receipt.barberPhoto || selectedServices[0]?.barberPhoto)}
+  ${recap(receipt, receipt.barberPhoto)}
   <div class="calendar-actions">
     <h3 id="calendar-actions-label">Add to calendar</h3>
     <div class="calendar-options" role="group" aria-labelledby="calendar-actions-label">
@@ -330,11 +378,14 @@ function render(focusHeading = false) {
   }
   if (focusHeading) startStep();
 }
-async function loadTimes(focus = false) {
+async function loadTimes(focus = false, notice = "") {
   const index = ++slotRequest;
+  // The first look opens on the next day with a free time, not an empty today.
+  const soonest = !date;
   times = [];
+  timeBarbers = [];
   start = undefined;
-  issue = "";
+  issue = notice;
   date ||= catalog.today;
   weekStart ||= date;
   loading = true;
@@ -342,10 +393,14 @@ async function loadTimes(focus = false) {
   try {
     const query = new URLSearchParams({
       date, locationId: shop.id, barberId, serviceIds: JSON.stringify(selectedServices.map(({ id }) => id)),
+      ...(soonest ? { soonest: "1" } : {}),
     });
     const data = await api("?" + query);
     if (index === slotRequest) {
       times = data.starts;
+      timeBarbers = data.barberIds || [];
+      date = data.date;
+      if (date > offsetDate(weekStart, 6)) weekStart = date;
       timePeriod = periodOf(times[0]);
     }
   } catch (error) {
@@ -421,18 +476,22 @@ panel.addEventListener("click", async (event) => {
     panel.querySelector('[name="phone"]').focus();
     return;
   }
-  if (action === "shop") chooseShop(value);
+  // Shops, barbers and times are single choices, so one tap picks and moves on.
+  let advance = action === "next";
+  if (action === "shop") {
+    if (value !== shop?.id) chooseShop(value);
+    advance = true;
+  }
   if (action === "barber") {
-    barberId = value;
-    selectedServices = [];
-    date = undefined;
-    start = undefined;
+    if (value !== barberId) chooseBarber(value);
+    advance = value === ANY_BARBER || shopBarbers().has(value);
   }
   if (action === "service") {
-    if (selectedServices.some((item) => item.id === value)) {
-      selectedServices = selectedServices.filter((item) => item.id !== value);
+    const service = servicesAtShop().find((item) => item.id === value);
+    if (selectedServices.some((item) => sameService(item, service))) {
+      selectedServices = selectedServices.filter((item) => !sameService(item, service));
     } else if (selectedServices.length < 10) {
-      selectedServices = [...selectedServices, servicesAtShop().find((item) => item.id === value)];
+      selectedServices = [...selectedServices, service];
     } else {
       issue = "Choose up to 10 services for one appointment.";
     }
@@ -450,8 +509,12 @@ panel.addEventListener("click", async (event) => {
     if (value !== timePeriod) start = undefined;
     timePeriod = value;
   }
-  if (action === "time") start = Number(value);
-  if (action === "back" || action === "next") {
+  if (action === "time") {
+    start = Number(value);
+    assignedBarber = timeBarbers[times.indexOf(start)];
+    advance = true;
+  }
+  if (action === "back" || advance) {
     step += action === "back" ? -1 : 1;
     if (step === TIME_STEP && start === undefined) {
       if (date === undefined) weekStart = undefined;
@@ -488,7 +551,7 @@ panel.addEventListener("submit", async (event) => {
     contact.phone = fields.phone;
   }
   render();
-  let focusCode = false;
+  let focusCode = false, slotTaken = false;
   const remembered = !accountView && usesRememberedMobile();
   try {
     if (accountView) {
@@ -508,9 +571,10 @@ panel.addEventListener("submit", async (event) => {
         await smsCheck(bookingChallenge.challengeId, fields.code, "booking");
         bookingChallenge.verified = true;
       }
+      const visit = selection();
       const details = {
-        ...contact, locationId: shop.id, barberId, date, start,
-        serviceIds: selectedServices.map(({ id }) => id), totalCents: selection().totalCents,
+        ...contact, locationId: shop.id, barberId: visit.services[0].barberId, date, start,
+        serviceIds: visit.services.map(({ id }) => id), totalCents: visit.totalCents,
       };
       const signature = JSON.stringify(details);
       if (request?.signature !== signature) request = { signature, id: crypto.randomUUID(), handoff: crypto.randomUUID() };
@@ -521,9 +585,15 @@ panel.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     issue = error.message || "Couldn’t finish. Try again.";
+    slotTaken = error.code === "slot_taken";
     if (remembered && error.status === 403) delete catalog.rememberedMobile;
   } finally {
     submitting = false;
+    if (slotTaken) {
+      step = TIME_STEP;
+      void loadTimes(true, "Someone just took that time. Choose another.");
+      return;
+    }
     render(!!receipt || !!account);
     if (focusCode) panel.querySelector('[name="code"]')?.focus();
     if (issue) panel.querySelector("#booking-error")?.scrollIntoView({ block: "nearest" });
@@ -546,10 +616,8 @@ try {
   if (!accountView && shops.some((item) => item.id === requestedShop)) {
     chooseShop(requestedShop);
     step = 1;
-    const menu = servicesAtShop().filter((item) => item.barberId === requestedBarber);
-    if (menu.length) {
-      barberId = requestedBarber;
-      selectedServices = menu.filter((item) => requestedServices.has(item.id)).slice(0, 10);
+    if (requestedBarber === ANY_BARBER || shopBarbers().has(requestedBarber)) {
+      chooseBarber(requestedBarber);
       step = 2;
     }
   }
